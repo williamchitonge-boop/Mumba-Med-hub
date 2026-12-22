@@ -1,0 +1,292 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        (request.auth.token.email_verified == true &&
+         request.auth.token.email is string &&
+         request.auth.token.email.lower() == 'williamchitonge@gmail.com')
+      );
+    }
+
+    function isNonEmptyString(val, maxLen) {
+      return val is string && val.size() > 0 && val.size() <= maxLen;
+    }
+
+    function isOptionalString(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isValidTimestamp(val) {
+      return val is timestamp && val <= request.time;
+    }
+
+    function isValidOfficialResource(data) {
+      return data.keys().hasAll([
+          'title', 'academicLevel', 'semester', 'courseId',
+          'fileType', 'fileName', 'fileSize', 'version',
+          'downloadCount', 'uploadedByUid', 'uploadedAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'title', 'description', 'academicLevel', 'semester', 'courseId',
+          'topic', 'fileType', 'mimeType', 'fileName', 'fileSize',
+          'storagePath', 'downloadUrl', 'storageMode', 'chunkCount',
+          'uploadedByUid', 'uploadedByName',
+          'version', 'downloadCount', 'tags', 'sha256', 'uploadedAt', 'updatedAt'
+        ])
+        && isNonEmptyString(data.title, 200)
+        && isOptionalString(data, 'description', 2000)
+        && (data.academicLevel == 'y2_med' || data.academicLevel == 'y3_med' || data.academicLevel == 'all')
+        && (data.semester == 'Semester 1' || data.semester == 'Semester 2' || data.semester == 'All')
+        && isNonEmptyString(data.courseId, 80)
+        && isOptionalString(data, 'topic', 160)
+        && (data.fileType in ['notes', 'audio', 'video', 'exams', 'ppt', 'doc', 'image', 'other'])
+        && isOptionalString(data, 'mimeType', 160)
+        && isNonEmptyString(data.fileName, 240)
+        && data.fileSize is int && data.fileSize >= 0 && data.fileSize <= 524288000
+        && isOptionalString(data, 'storagePath', 500)
+        && isOptionalString(data, 'downloadUrl', 2000)
+        && (!('storageMode' in data) || data.storageMode in ['firestore_chunks', 'firebase_storage'])
+        && (!('chunkCount' in data) || (data.chunkCount is int && data.chunkCount >= 0 && data.chunkCount <= 64))
+        && isNonEmptyString(data.uploadedByUid, 128)
+        && isOptionalString(data, 'uploadedByName', 120)
+        && data.version is int && data.version >= 1 && data.version <= 1000
+        && data.downloadCount is int && data.downloadCount >= 0
+        && (!('tags' in data) || (data.tags is list && data.tags.size() <= 20))
+        && isOptionalString(data, 'sha256', 128)
+        && isValidTimestamp(data.uploadedAt)
+        && isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidChunk(data) {
+      return data.keys().hasAll(['index', 'data'])
+        && data.keys().hasOnly(['index', 'data', 'version', 'ownerUid'])
+        && data.index is int && data.index >= 0 && data.index < 64
+        && data.data is string && data.data.size() > 0 && data.data.size() <= 950000
+        && (!('version' in data) || (data.version is int && data.version >= 1))
+        && (!('ownerUid' in data) || isNonEmptyString(data.ownerUid, 128));
+    }
+
+    function isValidDownloadIncrement() {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['downloadCount'])
+        && request.resource.data.downloadCount is int
+        && resource.data.downloadCount is int
+        && request.resource.data.downloadCount == resource.data.downloadCount + 1;
+    }
+
+    function isValidOfficialDeck(data) {
+      return data.keys().hasAll([
+          'title', 'academicLevel', 'semester', 'courseId',
+          'version', 'cardCount', 'downloadCount', 'publishedByUid',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'title', 'description', 'academicLevel', 'semester', 'courseId',
+          'topic', 'version', 'cardCount', 'tags', 'publishedByUid',
+          'publishedByName', 'downloadCount', 'createdAt', 'updatedAt'
+        ])
+        && isNonEmptyString(data.title, 200)
+        && isOptionalString(data, 'description', 2000)
+        && (data.academicLevel == 'y2_med' || data.academicLevel == 'y3_med' || data.academicLevel == 'all')
+        && (data.semester == 'Semester 1' || data.semester == 'Semester 2' || data.semester == 'All')
+        && isNonEmptyString(data.courseId, 80)
+        && isOptionalString(data, 'topic', 160)
+        && data.version is int && data.version >= 1 && data.version <= 1000
+        && data.cardCount is int && data.cardCount >= 0 && data.cardCount <= 5000
+        && data.downloadCount is int && data.downloadCount >= 0
+        && (!('tags' in data) || (data.tags is list && data.tags.size() <= 20))
+        && isNonEmptyString(data.publishedByUid, 128)
+        && isOptionalString(data, 'publishedByName', 120)
+        && isValidTimestamp(data.createdAt)
+        && isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidDeckCard(data) {
+      return data.keys().hasAll(['cardKey', 'front', 'back', 'versionAdded', 'removed'])
+        && data.keys().hasOnly(['cardKey', 'front', 'back', 'extra', 'topicTag', 'versionAdded', 'removed'])
+        && isNonEmptyString(data.cardKey, 128)
+        && isNonEmptyString(data.front, 2000)
+        && isNonEmptyString(data.back, 4000)
+        && isOptionalString(data, 'extra', 2000)
+        && isOptionalString(data, 'topicTag', 120)
+        && data.versionAdded is int && data.versionAdded >= 1
+        && data.removed is bool;
+    }
+
+    function isValidPersonalFile(data, userId) {
+      return data.keys().hasAll([
+          'ownerUid', 'title', 'fileName', 'courseId', 'category',
+          'fileSize', 'uploadedAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerUid', 'title', 'fileName', 'academicLevel', 'semester',
+          'courseId', 'topic', 'category', 'mimeType', 'fileSize',
+          'storagePath', 'downloadUrl', 'storageMode', 'chunkCount',
+          'tags', 'description', 'uploadedAt', 'updatedAt'
+        ])
+        && data.ownerUid == userId
+        && isNonEmptyString(data.title, 200)
+        && isNonEmptyString(data.fileName, 240)
+        && isOptionalString(data, 'academicLevel', 40)
+        && isOptionalString(data, 'semester', 40)
+        && isNonEmptyString(data.courseId, 80)
+        && isOptionalString(data, 'topic', 160)
+        && (data.category in ['notes', 'audio', 'video', 'exams'])
+        && isOptionalString(data, 'mimeType', 160)
+        && data.fileSize is int && data.fileSize >= 0 && data.fileSize <= 524288000
+        && isOptionalString(data, 'storagePath', 500)
+        && isOptionalString(data, 'downloadUrl', 2000)
+        && (!('storageMode' in data) || data.storageMode in ['firestore_chunks', 'firebase_storage'])
+        && (!('chunkCount' in data) || (data.chunkCount is int && data.chunkCount >= 0 && data.chunkCount <= 64))
+        && (!('tags' in data) || (data.tags is list && data.tags.size() <= 20))
+        && isOptionalString(data, 'description', 2000)
+        && isValidTimestamp(data.uploadedAt)
+        && isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidCommunityCreate(data) {
+      return data.keys().hasAll([
+          'title', 'academicLevel', 'semester', 'courseId', 'category',
+          'fileName', 'fileSize', 'submittedBy', 'status', 'submittedAt', 'downloadCount'
+        ])
+        && data.keys().hasOnly([
+          'title', 'description', 'academicLevel', 'semester', 'courseId',
+          'topic', 'category', 'fileName', 'mimeType', 'fileSize',
+          'storagePath', 'downloadUrl', 'storageMode', 'chunkCount',
+          'tags', 'submittedBy', 'submittedByName',
+          'status', 'reviewNote', 'reviewedByUid', 'submittedAt', 'reviewedAt', 'downloadCount'
+        ])
+        && data.submittedBy == request.auth.uid
+        && data.status == 'pending'
+        && data.downloadCount == 0
+        && isNonEmptyString(data.title, 200)
+        && isOptionalString(data, 'description', 2000)
+        && (data.academicLevel == 'y2_med' || data.academicLevel == 'y3_med')
+        && (data.semester == 'Semester 1' || data.semester == 'Semester 2')
+        && isNonEmptyString(data.courseId, 80)
+        && isOptionalString(data, 'topic', 160)
+        && (data.category in ['notes', 'audio', 'video', 'exams'])
+        && isNonEmptyString(data.fileName, 240)
+        && isOptionalString(data, 'mimeType', 160)
+        && data.fileSize is int && data.fileSize >= 0 && data.fileSize <= 524288000
+        && isOptionalString(data, 'storagePath', 500)
+        && isOptionalString(data, 'downloadUrl', 2000)
+        && (!('storageMode' in data) || data.storageMode in ['firestore_chunks', 'firebase_storage'])
+        && (!('chunkCount' in data) || (data.chunkCount is int && data.chunkCount >= 0 && data.chunkCount <= 64))
+        && (!('tags' in data) || (data.tags is list && data.tags.size() <= 20))
+        && isOptionalString(data, 'submittedByName', 120)
+        && isValidTimestamp(data.submittedAt);
+    }
+
+    function isValidCommunityAdminUpdate(data) {
+      return data.status in ['pending', 'approved', 'rejected']
+        && data.submittedBy == resource.data.submittedBy
+        && isOptionalString(data, 'reviewNote', 1000)
+        && isOptionalString(data, 'reviewedByUid', 128)
+        && (!('reviewedAt' in data) || data.reviewedAt == null || isValidTimestamp(data.reviewedAt));
+    }
+
+    // Admin registry
+    match /admins/{uid} {
+      allow read: if isOwner(uid) || isAdmin();
+      allow create, update, delete: if isAdmin();
+    }
+
+    // Official Academic Resources (Admin managed)
+    match /officialResources/{resourceId} {
+      allow read: if isSignedIn();
+      allow create: if isAdmin() && isValidOfficialResource(request.resource.data);
+      allow update: if (isAdmin() && isValidOfficialResource(request.resource.data))
+        || (isSignedIn() && isValidDownloadIncrement());
+      allow delete: if isAdmin();
+
+      match /versions/{versionId} {
+        allow read: if isSignedIn();
+        allow create, update, delete: if isAdmin();
+      }
+
+      match /chunks/{chunkId} {
+        allow read: if isSignedIn();
+        allow create, update: if isAdmin() && isValidChunk(request.resource.data);
+        allow delete: if isAdmin();
+      }
+    }
+
+    // Official Flashcard Decks (Admin managed)
+    match /officialDecks/{deckId} {
+      allow read: if isSignedIn();
+      allow create: if isAdmin() && isValidOfficialDeck(request.resource.data);
+      allow update: if (isAdmin() && isValidOfficialDeck(request.resource.data))
+        || (isSignedIn() && isValidDownloadIncrement());
+      allow delete: if isAdmin();
+
+      match /cards/{cardId} {
+        allow read: if isSignedIn();
+        allow create, update: if isAdmin() && isValidDeckCard(request.resource.data);
+        allow delete: if isAdmin();
+      }
+    }
+
+    // Personal Student Cloud Files (Strict owner-only isolation)
+    match /users/{userId}/personalFiles/{fileId} {
+      allow read: if isOwner(userId);
+      allow create: if isOwner(userId) && isValidPersonalFile(request.resource.data, userId);
+      allow update: if isOwner(userId) && isValidPersonalFile(request.resource.data, userId);
+      allow delete: if isOwner(userId);
+
+      match /chunks/{chunkId} {
+        allow read: if isOwner(userId);
+        allow create, update: if isOwner(userId) && isValidChunk(request.resource.data);
+        allow delete: if isOwner(userId);
+      }
+    }
+
+    // User profile preferences
+    match /users/{userId}/profile/{docId} {
+      allow read, write: if isOwner(userId);
+    }
+
+    // Community Submissions (Pending moderation before publication)
+    match /communitySubmissions/{submissionId} {
+      allow read: if isSignedIn() && (
+        resource.data.status == 'approved' ||
+        resource.data.submittedBy == request.auth.uid ||
+        isAdmin()
+      );
+      allow create: if isSignedIn() && isValidCommunityCreate(request.resource.data);
+      allow update: if (isAdmin() && isValidCommunityAdminUpdate(request.resource.data))
+        || (isSignedIn() && resource.data.status == 'approved' && isValidDownloadIncrement());
+      allow delete: if isAdmin() || (
+        isSignedIn() &&
+        resource.data.submittedBy == request.auth.uid &&
+        resource.data.status != 'approved'
+      );
+
+      match /chunks/{chunkId} {
+        allow read: if isSignedIn() && (
+          isAdmin() ||
+          resource.data.ownerUid == request.auth.uid ||
+          get(/databases/$(database)/documents/communitySubmissions/$(submissionId)).data.status == 'approved'
+        );
+        allow create: if isSignedIn() && isValidChunk(request.resource.data) && request.resource.data.ownerUid == request.auth.uid;
+        allow delete: if isAdmin() || (isSignedIn() && resource.data.ownerUid == request.auth.uid);
+      }
+    }
+
+    // Default deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

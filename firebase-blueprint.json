@@ -1,0 +1,66 @@
+{
+  "databaseId": "ai-studio-android-mumbamed-09362df8-9729-4d7e-9938-7f998aa31cf8",
+  "projectId": "gen-lang-client-0583041609",
+  "authModel": "Google Sign-In via Jetpack Credential Manager (verified email required for bootstrap admin)",
+  "bootstrapAdminEmail": "williamchitonge@gmail.com",
+  "entities": {
+    "AdminRecord": {
+      "path": "/admins/{uid}",
+      "fields": ["uid", "email", "role", "createdAt"],
+      "access": "Owner/Admin read; Admin write"
+    },
+    "OfficialResource": {
+      "path": "/officialResources/{resourceId}",
+      "fields": [
+        "title", "description", "academicLevel", "semester", "courseId",
+        "topic", "fileType", "mimeType", "fileName", "fileSize",
+        "storagePath", "downloadUrl", "uploadedByUid", "uploadedByName",
+        "version", "downloadCount", "tags", "sha256", "uploadedAt", "updatedAt"
+      ],
+      "access": "Authenticated read; Admin create/update/delete; Signed-in downloadCount +1"
+    },
+    "OfficialResourceVersion": {
+      "path": "/officialResources/{resourceId}/versions/{versionId}",
+      "fields": ["version", "fileName", "fileSize", "storagePath", "downloadUrl", "note", "replacedByUid", "replacedAt"],
+      "access": "Authenticated read; Admin write"
+    },
+    "OfficialDeck": {
+      "path": "/officialDecks/{deckId}",
+      "fields": [
+        "title", "description", "academicLevel", "semester", "courseId",
+        "topic", "version", "cardCount", "tags", "publishedByUid",
+        "publishedByName", "downloadCount", "updatedAt", "createdAt"
+      ],
+      "access": "Authenticated read; Admin create/update/delete; Signed-in downloadCount +1"
+    },
+    "OfficialDeckCard": {
+      "path": "/officialDecks/{deckId}/cards/{cardId}",
+      "fields": ["cardKey", "front", "back", "extra", "topicTag", "versionAdded", "removed"],
+      "access": "Authenticated read; Admin write"
+    },
+    "PersonalCloudFile": {
+      "path": "/users/{userId}/personalFiles/{fileId}",
+      "fields": [
+        "ownerUid", "title", "fileName", "academicLevel", "semester",
+        "courseId", "topic", "category", "mimeType", "fileSize",
+        "storagePath", "downloadUrl", "tags", "description", "uploadedAt", "updatedAt"
+      ],
+      "access": "Strict owner-only read/list/create/update/delete"
+    },
+    "UserProfile": {
+      "path": "/users/{userId}/profile/{docId}",
+      "fields": ["ownerUid", "displayName", "selectedAcademicLevel", "updatedAt"],
+      "access": "Strict owner-only read/write"
+    },
+    "CommunitySubmission": {
+      "path": "/communitySubmissions/{submissionId}",
+      "fields": [
+        "title", "description", "academicLevel", "semester", "courseId",
+        "topic", "category", "fileName", "mimeType", "fileSize",
+        "storagePath", "downloadUrl", "tags", "submittedBy", "submittedByName",
+        "status", "reviewNote", "reviewedByUid", "submittedAt", "reviewedAt", "downloadCount"
+      ],
+      "access": "Read if approved, owner, or admin; Create pending as owner; Admin approve/reject/delete"
+    }
+  }
+}

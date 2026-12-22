@@ -38,22 +38,103 @@ import com.example.ui.theme.HubTheme
 fun LibraryScreen(
     appState: AppState,
     uiState: HubUiState,
+    cloudState: com.example.cloud.CloudUiState,
     vm: MainViewModel,
     onPickVaultFile: (courseId: String, category: String, topicId: String) -> Unit
 ) {
     val p = HubTheme.palette
+    val q = uiState.libSearchQuery.trim().lowercase()
+    val storageText = remember(appState.files.size) { vm.vaultStorageFormatted() }
+    val recentFiles = remember(appState.files) {
+        appState.files.filter { it.lastOpenedAt.isNotBlank() }.take(3)
+    }
+
+    when (uiState.libTab) {
+        "official" -> {
+            OfficialResourcesTabContent(appState, uiState, cloudState, vm)
+            return
+        }
+        "decks" -> {
+            OfficialDecksTabContent(appState, cloudState, vm)
+            return
+        }
+        "community" -> {
+            CommunityResourcesTabContent(appState, cloudState, vm)
+            return
+        }
+    }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(top = 8.dp, bottom = 32.dp)
     ) {
+        item {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedTextField(
+                    value = uiState.libSearchQuery,
+                    onValueChange = { vm.setLibSearchQuery(it) },
+                    placeholder = { Text("Search vault files...") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f).testTag("lib_search_input")
+                )
+                HubPill(storageText, PillTone.TEAL)
+            }
+            if (q.isNotBlank()) {
+                val matches = appState.files.filter {
+                    it.name.lowercase().contains(q) || vm.courseById(it.courseId).name.lowercase().contains(q)
+                }
+                Spacer(Modifier.height(4.dp))
+                SectionHead(title = "Search Results (${matches.size})")
+                if (matches.isEmpty()) {
+                    EmptyStateBox("No matching files", "Try a different keyword or course name.")
+                }
+            }
+        }
+        if (q.isNotBlank()) {
+            val matches = appState.files.filter {
+                it.name.lowercase().contains(q) || vm.courseById(it.courseId).name.lowercase().contains(q)
+            }
+            items(matches, key = { it.id }) { f ->
+                FileRowCard(
+                    file = f,
+                    courseName = vm.courseById(f.courseId).name,
+                    onOpen = { vm.openFile(f) },
+                    onMore = { vm.setFileActionTarget(f) },
+                    isOffline = vm.isFileOffline(f),
+                    onToggleBookmark = { vm.toggleFileBookmark(f.id) }
+                )
+            }
+            return@LazyColumn
+        }
+
         when (uiState.libTab) {
             "categories" -> {
+                if (recentFiles.isNotEmpty()) {
+                    item { SectionHead(title = "Recently Opened") }
+                    items(recentFiles, key = { "rec_${it.id}" }) { f ->
+                        FileRowCard(
+                            file = f,
+                            courseName = vm.courseById(f.courseId).name,
+                            onOpen = { vm.openFile(f) },
+                            onMore = { vm.setFileActionTarget(f) },
+                            isOffline = vm.isFileOffline(f),
+                            onToggleBookmark = { vm.toggleFileBookmark(f.id) }
+                        )
+                    }
+                }
                 item {
+                    SectionHead(title = "Categories")
                     VisualRowCard(
                         imageRes = R.drawable.img_books_lamp,
                         icon = Icons.Default.Description,
                         title = "Lecture Notes",
-                        subtitle = "PDF, PowerPoint & Docs",
+                        subtitle = "PDF, HTML, Text, Images & PPT",
                         badge = appState.files.count { it.category == "notes" }.toString(),
                         testTag = "lib_cat_notes"
                     ) { vm.setLibTab("notes") }
@@ -61,7 +142,7 @@ fun LibraryScreen(
                         imageRes = R.drawable.img_dna_lab,
                         icon = Icons.Default.Mic,
                         title = "Lecture Recordings",
-                        subtitle = "Audio files (${appState.weights.audio}x exposure)",
+                        subtitle = "In-app audio player (${appState.weights.audio}x exposure)",
                         badge = appState.files.count { it.category == "audio" }.toString(),
                         testTag = "lib_cat_audio"
                     ) { vm.setLibTab("audio") }
@@ -69,7 +150,7 @@ fun LibraryScreen(
                         imageRes = R.drawable.img_hero_heart,
                         icon = Icons.Default.PlayCircle,
                         title = "Explanatory Media",
-                        subtitle = "Videos & animated lessons",
+                        subtitle = "In-app video player & animations",
                         badge = appState.files.count { it.category == "video" }.toString(),
                         testTag = "lib_cat_video"
                     ) { vm.setLibTab("video") }
@@ -86,7 +167,7 @@ fun LibraryScreen(
                         icon = Icons.Default.MenuBook,
                         title = "Books & References",
                         subtitle = "Recommended textbooks by course",
-                        badge = appState.courses.size.toString(),
+                        badge = coursesForLevel(appState.courses, appState.selectedAcademicLevel.ifBlank { LEVEL_YEAR_3 }).size.toString(),
                         testTag = "lib_cat_books"
                     ) { vm.navigate(AppRoute.COURSE, courseId = uiState.courseId, courseTab = "books") }
                 }
@@ -114,7 +195,7 @@ fun LibraryScreen(
                         }
                     }
                 }
-                items(appState.courses.take(6), key = { it.id }) { c ->
+                items(coursesForLevel(appState.courses, appState.selectedAcademicLevel.ifBlank { LEVEL_YEAR_3 }), key = { it.id }) { c ->
                     VisualRowCard(
                         imageRes = imgResFor(c.imgKey),
                         icon = Icons.Default.PlayCircle,
@@ -125,7 +206,12 @@ fun LibraryScreen(
                 if (vids.isNotEmpty()) {
                     item { SectionHead(title = "Uploaded Videos") }
                     items(vids, key = { it.id }) { f ->
-                        FileRowCard(f, vm.courseById(f.courseId).name, { vm.openFile(f) }, { vm.setFileActionTarget(f) })
+                        FileRowCard(
+                            f, vm.courseById(f.courseId).name,
+                            { vm.openFile(f) }, { vm.setFileActionTarget(f) },
+                            isOffline = vm.isFileOffline(f),
+                            onToggleBookmark = { vm.toggleFileBookmark(f.id) }
+                        )
                     }
                 }
             }
@@ -146,7 +232,7 @@ fun LibraryScreen(
                         }
                     }
                 }
-                items(appState.courses, key = { it.id }) { c ->
+                items(coursesForLevel(appState.courses, appState.selectedAcademicLevel.ifBlank { LEVEL_YEAR_3 }), key = { it.id }) { c ->
                     VisualRowCard(
                         imageRes = imgResFor(c.imgKey),
                         icon = Icons.Default.Mic,
@@ -156,15 +242,73 @@ fun LibraryScreen(
                     ) { vm.navigate(AppRoute.COURSE, courseId = c.id, courseTab = "audio") }
                 }
             }
+            "uploads" -> {
+                val personalFiles = appState.files.filter { it.storageSource == "local" || it.storageSource == "cloud_personal" }
+                item {
+                    SectionHead(title = "My Uploads (${personalFiles.size})") {
+                        Button(
+                            onClick = { onPickVaultFile(uiState.courseId, "notes", "") },
+                            colors = ButtonDefaults.buttonColors(containerColor = p.accentStrong, contentColor = Color.White),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            modifier = Modifier.testTag("lib_my_upload_btn")
+                        ) { Text("+ Upload", fontSize = 12.5.sp) }
+                    }
+                    HubPanel(borderColor = p.accent.copy(alpha = 0.25f)) {
+                        Text(
+                            "Your personal uploads are never overwritten by official resources. Tap ⋮ on any file to rename, back up privately to the cloud, or voluntarily submit to Community review.",
+                            color = p.textMuted, fontSize = 12.sp
+                        )
+                    }
+                }
+                if (personalFiles.isEmpty()) {
+                    item {
+                        EmptyStateBox(
+                            title = "No personal uploads yet",
+                            message = "Upload your own PDF notes, slides, audio, video, or past papers to keep them organized here.",
+                            actionLabel = "+ Upload File",
+                            onAction = { onPickVaultFile(uiState.courseId, "notes", "") }
+                        )
+                    }
+                } else {
+                    items(personalFiles, key = { it.id }) { f ->
+                        Column {
+                            FileRowCard(
+                                f, vm.courseById(f.courseId).name,
+                                { vm.openFile(f) }, { vm.setFileActionTarget(f) },
+                                isOffline = vm.isFileOffline(f),
+                                onToggleBookmark = { vm.toggleFileBookmark(f.id) }
+                            )
+                            Row(
+                                modifier = Modifier.padding(horizontal = 18.dp, vertical = 2.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                HubPill(
+                                    if (f.storageSource == "cloud_personal") "Cloud Backed" else "Local Only",
+                                    if (f.storageSource == "cloud_personal") PillTone.EMERALD else PillTone.AMBER
+                                )
+                                HubPill(vm.courseById(f.courseId).code, PillTone.NEUTRAL)
+                            }
+                        }
+                    }
+                }
+            }
             else -> {
-                val filtered = if (uiState.libTab == "downloaded") {
+                val baseList = if (uiState.libTab == "downloaded") {
                     appState.files
                 } else {
                     appState.files.filter { it.category == uiState.libTab }
                 }
+                val filtered = if (uiState.libBookmarksOnly) baseList.filter { it.bookmarked } else baseList
                 val uploadCat = if (uiState.libTab == "downloaded") "notes" else uiState.libTab
                 item {
-                    SectionHead(title = uiState.libTab.uppercase()) {
+                    SectionHead(title = if (uiState.libTab == "downloaded") "OFFLINE VAULT" else uiState.libTab.uppercase()) {
+                        TextButton(onClick = { vm.toggleLibBookmarksOnly() }) {
+                            Text(
+                                if (uiState.libBookmarksOnly) "★ Saved" else "☆ Saved",
+                                color = if (uiState.libBookmarksOnly) p.accent else p.textMuted,
+                                fontSize = 12.sp
+                            )
+                        }
                         Button(
                             onClick = { onPickVaultFile(uiState.courseId, uploadCat, "") },
                             colors = ButtonDefaults.buttonColors(
@@ -181,13 +325,18 @@ fun LibraryScreen(
                 if (filtered.isEmpty()) {
                     item {
                         EmptyStateBox(
-                            title = "No files here yet",
+                            title = if (uiState.libBookmarksOnly) "No bookmarked files" else "No files here yet",
                             message = stringResource(R.string.empty_files_msg)
                         )
                     }
                 } else {
                     items(filtered, key = { it.id }) { f ->
-                        FileRowCard(f, vm.courseById(f.courseId).name, { vm.openFile(f) }, { vm.setFileActionTarget(f) })
+                        FileRowCard(
+                            f, vm.courseById(f.courseId).name,
+                            { vm.openFile(f) }, { vm.setFileActionTarget(f) },
+                            isOffline = vm.isFileOffline(f),
+                            onToggleBookmark = { vm.toggleFileBookmark(f.id) }
+                        )
                     }
                 }
             }

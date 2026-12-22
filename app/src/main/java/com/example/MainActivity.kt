@@ -10,6 +10,9 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -23,11 +26,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.AppRoute
 import com.example.data.DrawerPage
@@ -44,6 +50,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        com.example.cloud.configureAppCheck(this, intent)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
@@ -51,7 +58,15 @@ class MainActivity : ComponentActivity() {
         setContent {
             val appState by viewModel.appState.collectAsStateWithLifecycle()
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+            val cloudState by viewModel.cloudState.collectAsStateWithLifecycle()
             val isDark = appState.theme == "dark"
+            var showSplash by remember { mutableStateOf(true) }
+
+            LaunchedEffect(Unit) {
+                viewModel.cloud.attemptAutoSignIn(this@MainActivity)
+                delay(1500)
+                showSplash = false
+            }
 
             LaunchedEffect(isDark) {
                 enableEdgeToEdge(
@@ -63,12 +78,76 @@ class MainActivity : ComponentActivity() {
             }
 
             MumbaMedHubTheme(darkTheme = isDark) {
-                MumbaMedHubApp(
-                    appState = appState,
-                    uiState = uiState,
-                    vm = viewModel
-                )
+                Box(modifier = Modifier.fillMaxSize()) {
+                    when {
+                        !uiState.isStateLoaded -> {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(HubTheme.palette.bg),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                CircularProgressIndicator(color = HubTheme.palette.accent)
+                            }
+                        }
+                        !appState.onboardingCompleted -> {
+                            OnboardingScreen(
+                                initialLevel = appState.selectedAcademicLevel,
+                                onContinue = { level ->
+                                    viewModel.selectAcademicLevel(level, completeOnboarding = true)
+                                }
+                            )
+                        }
+                        else -> {
+                            MumbaMedHubApp(
+                                appState = appState,
+                                uiState = uiState,
+                                cloudState = cloudState,
+                                vm = viewModel
+                            )
+                        }
+                    }
+
+                    AnimatedVisibility(visible = showSplash, exit = fadeOut()) {
+                        MedHubSplashScreen()
+                    }
+                }
             }
+        }
+    }
+}
+
+@Composable
+private fun MedHubSplashScreen() {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xFF0A1628)),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Image(
+                painter = painterResource(R.drawable.medhub_logo),
+                contentDescription = "MEDHUB logo",
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.size(132.dp)
+            )
+            Spacer(Modifier.height(18.dp))
+            Text(
+                text = "MEDHUB",
+                color = Color.White,
+                fontSize = 30.sp,
+                fontWeight = FontWeight.ExtraBold,
+                letterSpacing = 3.sp
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = "Created by MUMBA CHITONGE",
+                color = Color(0xFFB5C7DD),
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Medium,
+                letterSpacing = 0.8.sp
+            )
         }
     }
 }
@@ -77,6 +156,7 @@ class MainActivity : ComponentActivity() {
 private fun MumbaMedHubApp(
     appState: com.example.data.AppState,
     uiState: com.example.ui.HubUiState,
+    cloudState: com.example.cloud.CloudUiState,
     vm: MainViewModel
 ) {
     val p = HubTheme.palette
@@ -110,6 +190,12 @@ private fun MumbaMedHubApp(
     val backupImportPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) vm.importBackup(uri)
     }
+    val cardsExportPicker = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri != null) vm.exportFlashcards(uri)
+    }
+    val cardsImportPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) vm.importFlashcardsJson(uri)
+    }
 
     val launchVaultPicker: (String, String, String) -> Unit = { courseId, category, topicId ->
         vm.prepareUpload(courseId, category, topicId)
@@ -127,16 +213,41 @@ private fun MumbaMedHubApp(
         if (uiState.drawerStack.size > 1) vm.popDrawer()
         else scope.launch { drawerState.close() }
     }
-    BackHandler(enabled = !drawerState.isOpen && uiState.route != AppRoute.HOME && uiState.activeCaseId == null) {
+    val drugDetailOpen = uiState.activeDrugId != null || uiState.activeDiseaseId != null || uiState.activePrincipleId != null
+    val healthDetailOpen = uiState.activeHealthTopicId != null
+    BackHandler(
+        enabled = !drawerState.isOpen &&
+            uiState.route != AppRoute.HOME &&
+            uiState.route != AppRoute.VIEWER &&
+            uiState.activeCaseId == null &&
+            !(uiState.route == AppRoute.DRUGS && drugDetailOpen) &&
+            !(uiState.route == AppRoute.HEALTH_ED && healthDetailOpen)
+    ) {
         vm.navigate(AppRoute.HOME)
     }
 
     val course = appState.courses.find { it.id == uiState.courseId } ?: appState.courses.first()
     val (barTitle, barSub, subTabs, activeSubTab) = when (uiState.route) {
-        AppRoute.HOME -> Quad("Home", "${appState.studentName} · ${appState.stage}", emptyList(), "")
+        AppRoute.HOME -> Quad(
+            "MEDHUB",
+            com.example.data.shortLabelForLevel(appState.selectedAcademicLevel),
+            emptyList(), ""
+        )
         AppRoute.LIBRARY -> Quad(
-            "Library", "${appState.files.size} files · Full Media Vault",
-            listOf("categories" to "Categories", "video" to "Video", "audio" to "Audio", "notes" to "Notes", "exams" to "Exams", "downloaded" to "Offline"),
+            "Library & Vault",
+            "${cloudState.officialResources.size} official · ${appState.files.size} on device",
+            listOf(
+                "official" to "Official",
+                "decks" to "Decks",
+                "uploads" to "My Uploads",
+                "community" to "Community",
+                "downloaded" to "Offline",
+                "categories" to "Categories",
+                "notes" to "Notes",
+                "audio" to "Audio",
+                "video" to "Video",
+                "exams" to "Exams"
+            ),
             uiState.libTab
         )
         AppRoute.COURSE -> Quad(
@@ -149,6 +260,19 @@ private fun MumbaMedHubApp(
             listOf("review" to "Review", "create" to "Basic", "occlusion" to "Occlusion", "import" to "Import", "decks" to "Decks"),
             uiState.cardsTab
         )
+        AppRoute.DRUGS -> Quad(
+            "Drug Library", "${com.example.data.DrugLibraryData.drugs.size} drugs · ${com.example.data.DrugLibraryData.diseaseTopics.size} disease topics",
+            if (drugDetailOpen) emptyList() else listOf("search" to "Search", "diseases" to "Diseases", "principles" to "Principles", "guidelines" to "Guidelines", "saved" to "Saved"),
+            uiState.drugTab
+        )
+        AppRoute.HEALTH_ED -> Quad(
+            "Health Education", "${com.example.data.HealthEducationData.topics.size} prevention & public health topics",
+            if (healthDetailOpen) emptyList() else listOf("explore" to "Explore", "saved" to "Saved"),
+            uiState.healthTab
+        )
+        AppRoute.NOTES -> Quad("Notebook", "${appState.notes.size} personal study notes", emptyList(), "")
+        AppRoute.QBANK -> Quad("Question Bank", "${appState.qbank.size} MCQs · ${appState.qbank.count { it.lastCorrect == true }} mastered", emptyList(), "")
+        AppRoute.VIEWER -> Quad("Document Viewer", "", emptyList(), "")
         AppRoute.CALENDAR -> Quad(
             "Schedule", "2027 Calendar & Timetable",
             listOf("events" to "Calendar", "classes" to "Class", "timetable" to "Study", "today" to "Today"),
@@ -164,6 +288,10 @@ private fun MumbaMedHubApp(
             listOf("appearance" to "Appearance", "courses" to "Courses", "weights" to "Weights", "backup" to "Backup"),
             uiState.settingsTab
         )
+        AppRoute.ADMIN_UPLOAD -> Quad(
+            "Admin Upload Centre", "Official resources, decks & moderation",
+            emptyList(), ""
+        )
     }
 
     ModalNavigationDrawer(
@@ -172,6 +300,7 @@ private fun MumbaMedHubApp(
             HubDrawerContent(
                 appState = appState,
                 uiState = uiState,
+                cloudState = cloudState,
                 vm = vm,
                 onCloseDrawer = { scope.launch { drawerState.close() } }
             )
@@ -183,6 +312,7 @@ private fun MumbaMedHubApp(
             contentWindowInsets = WindowInsets.safeDrawing,
             snackbarHost = { SnackbarHost(snackbarHostState) },
             topBar = {
+                if (uiState.route != AppRoute.VIEWER) {
                 Column(modifier = Modifier.background(p.bgElev).statusBarsPadding()) {
                     Row(
                         modifier = Modifier
@@ -241,6 +371,8 @@ private fun MumbaMedHubApp(
                                                 AppRoute.LIBRARY -> vm.setLibTab(tabId)
                                                 AppRoute.COURSE -> vm.setCourseTab(tabId)
                                                 AppRoute.CARDS -> vm.setCardsTab(tabId)
+                                                AppRoute.DRUGS -> vm.setDrugTab(tabId)
+                                                AppRoute.HEALTH_ED -> vm.setHealthTab(tabId)
                                                 AppRoute.CALENDAR -> vm.setCalTab(tabId)
                                                 AppRoute.SETTINGS -> vm.setSettingsTab(tabId)
                                                 else -> Unit
@@ -269,6 +401,7 @@ private fun MumbaMedHubApp(
                         HorizontalDivider(color = p.border)
                     }
                 }
+                }
             }
         ) { innerPadding ->
             Box(
@@ -280,7 +413,7 @@ private fun MumbaMedHubApp(
                 Box(modifier = Modifier.fillMaxSize().widthIn(max = 840.dp)) {
                     when (uiState.route) {
                         AppRoute.HOME -> HomeScreen(appState, uiState, vm)
-                        AppRoute.LIBRARY -> LibraryScreen(appState, uiState, vm, launchVaultPicker)
+                        AppRoute.LIBRARY -> LibraryScreen(appState, uiState, cloudState, vm, launchVaultPicker)
                         AppRoute.COURSE -> CourseScreen(appState, uiState, vm, launchVaultPicker)
                         AppRoute.CARDS -> FlashcardsScreen(
                             appState = appState,
@@ -295,8 +428,22 @@ private fun MumbaMedHubApp(
                             onPickRowImage = { rowIdx ->
                                 vm.setPendingCardImgRow(rowIdx)
                                 rowImgPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                            }
+                            },
+                            onExportFlashcardsJson = { cardsExportPicker.launch("medhub_flashcards.json") },
+                            onImportFlashcardsJson = { cardsImportPicker.launch(arrayOf("application/json", "*/*")) }
                         )
+                        AppRoute.DRUGS -> DrugLibraryScreen(appState, uiState, vm)
+                        AppRoute.HEALTH_ED -> HealthEducationScreen(appState, uiState, vm)
+                        AppRoute.NOTES -> NotebookScreen(appState, uiState, vm)
+                        AppRoute.QBANK -> QBankScreen(appState, uiState, vm)
+                        AppRoute.VIEWER -> {
+                            val viewerFile = appState.files.find { it.id == uiState.viewerFileId }
+                            if (viewerFile != null) {
+                                EmbeddedViewerScreen(viewerFile, vm)
+                            } else {
+                                LaunchedEffect(Unit) { vm.closeEmbeddedViewer() }
+                            }
+                        }
                         AppRoute.CALENDAR -> CalendarScreen(appState, uiState, vm)
                         AppRoute.CALC -> CaCalcScreen(appState, uiState, vm, showPicker = true)
                         AppRoute.ACHIEVEMENTS -> AchievementsScreen(appState, uiState, vm)
@@ -307,16 +454,17 @@ private fun MumbaMedHubApp(
                             appState = appState,
                             uiState = uiState,
                             vm = vm,
-                            onExportBackup = { backupExportPicker.launch("mumba_med_hub_backup.json") },
+                            onExportBackup = { backupExportPicker.launch("medhub_backup.json") },
                             onImportBackup = { backupImportPicker.launch(arrayOf("application/json", "*/*")) }
                         )
+                        AppRoute.ADMIN_UPLOAD -> AdminUploadScreen(appState, uiState, cloudState, vm)
                     }
                 }
             }
         }
     }
 
-    HubModals(appState, uiState, vm, launchVaultPicker)
+    HubModals(appState, uiState, cloudState, vm, launchVaultPicker)
 }
 
 private data class Quad<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)

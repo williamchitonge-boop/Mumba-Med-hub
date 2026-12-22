@@ -265,6 +265,7 @@ fun DictionaryScreen(
 ) {
     val p = HubTheme.palette
     val letters = listOf("ALL") + ('A'..'Z').map { it.toString() }
+    val categories = listOf("ALL", "Pharmacology", "Pathology", "Physiology", "Anatomy", "Root/Prefix/Suffix", "General")
     val subjects = listOf("ALL") + appState.courses.map { it.name }.distinct()
     val query = uiState.dictQuery.trim().lowercase()
 
@@ -272,10 +273,12 @@ fun DictionaryScreen(
         (!uiState.dictBookmarksOnly || d.bookmarked) &&
             (uiState.dictLetter == "ALL" || d.term.uppercase().startsWith(uiState.dictLetter)) &&
             (uiState.dictSubject == "ALL" || d.subject == uiState.dictSubject) &&
+            (uiState.dictCategory == "ALL" || d.category == uiState.dictCategory) &&
             (query.isEmpty() ||
                 d.term.lowercase().contains(query) ||
                 d.abbr.lowercase().contains(query) ||
-                d.def.lowercase().contains(query))
+                d.def.lowercase().contains(query) ||
+                d.related.any { it.lowercase().contains(query) })
     }
 
     LazyColumn(
@@ -328,6 +331,26 @@ fun DictionaryScreen(
                     border = BorderStroke(1.dp, p.accent.copy(alpha = 0.4f)),
                     modifier = Modifier.testTag("dict_add_btn")
                 ) { Text("+ Add Term", color = p.accent, fontSize = 12.sp) }
+            }
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                items(categories) { cat ->
+                    val active = uiState.dictCategory == cat
+                    Surface(
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clickable { vm.setDictCategory(cat) },
+                        shape = RoundedCornerShape(8.dp),
+                        color = if (active) p.teal.copy(alpha = 0.25f) else p.card,
+                        border = BorderStroke(1.dp, if (active) p.teal else p.border)
+                    ) {
+                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
+                            Text(if (cat == "ALL") "All Categories" else cat, color = if (active) p.teal else p.text, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
             }
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
@@ -387,7 +410,22 @@ fun DictionaryScreen(
                     Text(d.def, color = p.text, fontSize = 13.5.sp, lineHeight = 19.sp)
                     Spacer(Modifier.height(8.dp))
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        item { HubPill(d.category, PillTone.ACCENT) }
                         item { HubPill(d.subject, PillTone.TEAL) }
+                        if (d.linkedDrugId.isNotBlank()) {
+                            item {
+                                HubPill("Drug Profile →", PillTone.AMBER) {
+                                    vm.openDrugProfile(d.linkedDrugId)
+                                }
+                            }
+                        }
+                        if (d.linkedDiseaseId.isNotBlank()) {
+                            item {
+                                HubPill("Disease Topic →", PillTone.EMERALD) {
+                                    vm.openDiseaseTopic(d.linkedDiseaseId)
+                                }
+                            }
+                        }
                         items(d.related) { rel ->
                             HubPill("→ $rel") {
                                 vm.setDictLetter("ALL")
@@ -407,12 +445,21 @@ fun PerformanceScreen(
     vm: MainViewModel
 ) {
     val p = HubTheme.palette
-    val totalQ = appState.attempts.sumOf { it.total }
-    val totalC = appState.attempts.sumOf { it.correct }
+    val activeLevel = appState.selectedAcademicLevel.ifBlank { LEVEL_YEAR_3 }
+    val levelCourses = coursesForLevel(appState.courses, activeLevel)
+    val levelIds = levelCourses.map { it.id }.toSet()
+    val levelAttempts = appState.attempts.filter { it.courseId in levelIds }
+    val levelCards = appState.cards.filter { it.courseId in levelIds }
+    val levelTopics = appState.topics.filter { it.courseId in levelIds }
+    val levelQBank = appState.qbank.filter { it.courseId in levelIds }
+    val levelNotes = appState.notes.filter { it.courseId in levelIds }
+
+    val totalQ = levelAttempts.sumOf { it.total }
+    val totalC = levelAttempts.sumOf { it.correct }
     val overall = if (totalQ > 0) ((totalC.toDouble() / totalQ) * 100).toInt() else 0
 
     data class SubRow(val name: String, val pct: Int, val c: Int, val t: Int, val trend: Int)
-    val subRows = appState.attempts.groupBy { it.courseId }.map { (cid, list) ->
+    val subRows = levelAttempts.groupBy { it.courseId }.map { (cid, list) ->
         val t = list.sumOf { it.total }
         val c = list.sumOf { it.correct }
         val firstPct = if (list.first().total > 0) (list.first().correct.toDouble() / list.first().total) * 100 else 0.0
@@ -426,7 +473,7 @@ fun PerformanceScreen(
     }.sortedByDescending { it.pct }
 
     data class TopicRow(val label: String, val pct: Int)
-    val topicRows = appState.attempts.groupBy { a ->
+    val topicRows = levelAttempts.groupBy { a ->
         val code = vm.courseById(a.courseId).code
         "$code · ${a.topic.ifBlank { "General" }}${if (a.subtopic.isNotBlank()) " / ${a.subtopic}" else ""}"
     }.map { (k, list) ->
@@ -435,7 +482,7 @@ fun PerformanceScreen(
         TopicRow(k, if (t > 0) ((c.toDouble() / t) * 100).toInt() else 0)
     }.sortedBy { it.pct }
 
-    var pfCourse by remember { mutableStateOf(appState.courses.first().id) }
+    var pfCourse by remember(activeLevel) { mutableStateOf(levelCourses.firstOrNull()?.id ?: appState.courses.first().id) }
     var pfType by remember { mutableStateOf("Quiz") }
     var pfTopic by remember { mutableStateOf("") }
     var pfSubtopic by remember { mutableStateOf("") }
@@ -447,15 +494,52 @@ fun PerformanceScreen(
         contentPadding = PaddingValues(top = 10.dp, bottom = 32.dp)
     ) {
         item {
+            HubPanel(borderColor = p.accent.copy(alpha = 0.35f)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(shortLabelForLevel(activeLevel), color = p.text, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    HubPill("Isolated Stats", PillTone.EMERALD)
+                }
+            }
+            val totalReviews = levelCards.sumOf { it.reviews }
+            val revisedTopics = levelTopics.count { it.status == "Revised" }
+            val mistakeCards = levelCards.count { it.lastRatedHard || it.lapses > 0 }
+            val qbankMastered = levelQBank.count { it.lastCorrect == true }
+
+            SectionHead(title = "Learning Progress (Mastery)")
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 14.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                KpiCard("$overall%", "Accuracy", modifier = Modifier.weight(1f))
-                KpiCard("$totalC/$totalQ", "Correct", modifier = Modifier.weight(1f))
+                KpiCard("$overall%", "Quiz Accuracy", modifier = Modifier.weight(1f))
+                KpiCard("$qbankMastered/${levelQBank.size}", "Q-Bank Mastered", p.emerald, Modifier.weight(1f))
             }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                KpiCard("$revisedTopics", "Topics Revised", p.teal, Modifier.weight(1f))
+                KpiCard("$mistakeCards", "Mistake Cards", p.rose, Modifier.weight(1f))
+            }
+            SectionHead(title = "Study Activity (Effort)")
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                KpiCard("$totalReviews", "Card Reviews", modifier = Modifier.weight(1f))
+                KpiCard("${levelNotes.size}", "Notes Created", modifier = Modifier.weight(1f))
+                KpiCard("${appState.drugState.recentIds.size}", "Drug Topics", p.amber, Modifier.weight(1f))
+            }
+            Spacer(Modifier.height(6.dp))
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -472,7 +556,7 @@ fun PerformanceScreen(
                     HubDropdownField(
                         label = "Course",
                         selectedText = vm.courseById(pfCourse).name,
-                        options = appState.courses.map { it.id to it.name },
+                        options = levelCourses.map { it.id to "${it.code} · ${it.name}" },
                         onSelect = { pfCourse = it },
                         modifier = Modifier.weight(1f)
                     )
@@ -594,7 +678,7 @@ fun AchievementsScreen(
 ) {
     val p = HubTheme.palette
     val all = computeAchievements(appState)
-    val cats = listOf("ALL", "Topics", "Consistency", "Flashcards", "Quizzes", "Improvement", "Milestones")
+    val cats = listOf("ALL", "Topics", "Consistency", "Flashcards", "Quizzes", "Pharmacology", "Improvement", "Milestones")
     val filtered = if (uiState.achCat == "ALL") all else all.filter { it.cat == uiState.achCat }
     val unlockedCount = all.count { it.cur >= it.goal }
 

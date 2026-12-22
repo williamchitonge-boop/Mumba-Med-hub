@@ -3,6 +3,7 @@ package com.example.ui.screens
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -516,13 +517,57 @@ fun SettingsScreen(
                             )
                         }
                     }
+                    val cloudState by vm.cloudState.collectAsState()
+                    CloudAccountStrip(cloudState = cloudState, vm = vm)
+                    HubPanel(borderColor = p.accent.copy(alpha = 0.4f)) {
+                        Text("Academic Level", color = p.text, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            "Switching levels personalises your dashboard, courses, and progress stats without deleting any saved data.",
+                            color = p.textMuted,
+                            fontSize = 12.sp
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            val isY2 = appState.selectedAcademicLevel == LEVEL_YEAR_2
+                            val isY3 = !isY2
+                            Surface(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable { vm.selectAcademicLevel(LEVEL_YEAR_2) }
+                                    .testTag("settings_level_y2"),
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (isY2) p.accentSoft else p.bgElev,
+                                border = BorderStroke(if (isY2) 2.dp else 1.dp, if (isY2) p.accent else p.border)
+                            ) {
+                                Column(modifier = Modifier.padding(12.dp)) {
+                                    Text("2nd Year Med", color = if (isY2) p.accent else p.text, fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
+                                    Text("CBU New Curriculum", color = p.textMuted, fontSize = 11.sp)
+                                }
+                            }
+                            Surface(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable { vm.selectAcademicLevel(LEVEL_YEAR_3) }
+                                    .testTag("settings_level_y3"),
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (isY3) p.accentSoft else p.bgElev,
+                                border = BorderStroke(if (isY3) 2.dp else 1.dp, if (isY3) p.accent else p.border)
+                            ) {
+                                Column(modifier = Modifier.padding(12.dp)) {
+                                    Text("3rd Year Med", color = if (isY3) p.accent else p.text, fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
+                                    Text("CBU Old Curriculum", color = p.textMuted, fontSize = 11.sp)
+                                }
+                            }
+                        }
+                    }
                     HubPanel {
                         Text("Student Profile", color = p.text, fontWeight = FontWeight.Bold, fontSize = 15.sp)
                         Spacer(Modifier.height(10.dp))
                         HubFieldLabel("Name")
                         OutlinedTextField(value = name, onValueChange = { name = it }, singleLine = true, modifier = Modifier.fillMaxWidth())
                         Spacer(Modifier.height(8.dp))
-                        HubFieldLabel("Stage")
+                        HubFieldLabel("Stage / Label")
                         OutlinedTextField(value = stage, onValueChange = { stage = it }, singleLine = true, modifier = Modifier.fillMaxWidth())
                         Spacer(Modifier.height(8.dp))
                         HubFieldLabel("Personal CA Target (/40)")
@@ -537,10 +582,12 @@ fun SettingsScreen(
             }
             "courses" -> {
                 item {
+                    val activeLevel = appState.selectedAcademicLevel.ifBlank { LEVEL_YEAR_3 }
+                    val yearCourses = coursesForLevel(appState.courses, activeLevel)
                     HubPanel {
-                        Text("2027 CBU-SOM Third Year Priorities", color = p.text, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                        Text(groupForLevel(activeLevel), color = p.text, fontWeight = FontWeight.Bold, fontSize = 15.sp)
                         Spacer(Modifier.height(8.dp))
-                        appState.courses.forEach { c ->
+                        yearCourses.forEach { c ->
                             Row(
                                 modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically,

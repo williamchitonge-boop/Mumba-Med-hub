@@ -1,0 +1,48 @@
+rules_version = '2';
+
+// Reference Firebase Storage Security Rules for MEDHUB.
+// Deploy these in Firebase Console -> Storage -> Rules after enabling Firebase Storage
+// for project gen-lang-client-0583041609 (bucket: gen-lang-client-0583041609.firebasestorage.app).
+
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        firestore.exists(/databases/ai-studio-android-mumbamed-09362df8-9729-4d7e-9938-7f998aa31cf8/documents/admins/$(request.auth.uid)) ||
+        (request.auth.token.email_verified == true &&
+         request.auth.token.email.lower() == 'williamchitonge@gmail.com')
+      );
+    }
+
+    // Official Academic Resources (Admin upload, signed-in read)
+    match /official_resources/{resourceId}/{allPaths=**} {
+      allow read: if isSignedIn();
+      allow write: if isAdmin() && request.resource.size <= 150 * 1024 * 1024;
+      allow delete: if isAdmin();
+    }
+
+    // Personal Student Cloud Uploads (Strict owner-only isolation)
+    match /users/{userId}/personal_files/{fileId}/{allPaths=**} {
+      allow read: if isSignedIn() && request.auth.uid == userId;
+      allow write: if isSignedIn() && request.auth.uid == userId && request.resource.size <= 100 * 1024 * 1024;
+      allow delete: if isSignedIn() && request.auth.uid == userId;
+    }
+
+    // Community Submissions (Owner uploads; signed-in users can read approved or own via app)
+    match /community_submissions/{userId}/{submissionId}/{allPaths=**} {
+      allow read: if isSignedIn();
+      allow write: if isSignedIn() && request.auth.uid == userId && request.resource.size <= 100 * 1024 * 1024;
+      allow delete: if isSignedIn() && (request.auth.uid == userId || isAdmin());
+    }
+
+    // Default deny
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

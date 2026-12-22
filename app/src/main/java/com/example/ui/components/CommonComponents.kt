@@ -11,6 +11,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.StarOutline
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -359,7 +361,9 @@ fun FileRowCard(
     file: VaultFile,
     courseName: String,
     onOpen: () -> Unit,
-    onMore: () -> Unit
+    onMore: () -> Unit,
+    isOffline: Boolean? = null,
+    onToggleBookmark: (() -> Unit)? = null
 ) {
     val p = HubTheme.palette
     val (tag, color) = when (file.category) {
@@ -377,51 +381,80 @@ fun FileRowCard(
         color = p.card,
         border = BorderStroke(1.dp, p.border)
     ) {
-        Row(
-            modifier = Modifier.padding(start = 12.dp, top = 8.dp, bottom = 8.dp, end = 4.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(44.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(color.copy(alpha = 0.16f))
-                    .border(1.dp, color.copy(alpha = 0.4f), RoundedCornerShape(8.dp)),
-                contentAlignment = Alignment.Center
+        Column {
+            Row(
+                modifier = Modifier.padding(start = 12.dp, top = 8.dp, bottom = 8.dp, end = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = tag,
-                    color = color,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.ExtraBold
-                )
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(color.copy(alpha = 0.16f))
+                        .border(1.dp, color.copy(alpha = 0.4f), RoundedCornerShape(8.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = tag,
+                        color = color,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = file.name,
+                        color = p.text,
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = "$courseName · ${file.addedAt.take(10)} · ${fmtSize(file.size)}",
+                        color = p.textMuted,
+                        fontSize = 11.5.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (isOffline != null || file.progressPercent > 0) {
+                        Spacer(Modifier.height(4.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            if (isOffline != null) {
+                                HubPill(
+                                    if (isOffline) "Offline Ready" else "Missing File",
+                                    if (isOffline) PillTone.EMERALD else PillTone.ROSE
+                                )
+                            }
+                            if (file.progressPercent > 0) {
+                                Text("${file.progressPercent}% read", color = p.accent, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                }
+                if (onToggleBookmark != null) {
+                    IconButton(onClick = onToggleBookmark) {
+                        Icon(
+                            imageVector = if (file.bookmarked) Icons.Default.Star else Icons.Default.StarOutline,
+                            contentDescription = "Bookmark file",
+                            tint = if (file.bookmarked) p.accent else p.textMuted,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+                IconButton(onClick = onMore) {
+                    Icon(
+                        imageVector = Icons.Default.MoreVert,
+                        contentDescription = "More options",
+                        tint = p.textMuted,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
             }
-            Spacer(Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = file.name,
-                    color = p.text,
-                    fontSize = 13.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    text = "$courseName · ${file.addedAt.take(10)} · ${fmtSize(file.size)}",
-                    color = p.textMuted,
-                    fontSize = 11.5.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            IconButton(onClick = onMore) {
-                Icon(
-                    imageVector = Icons.Default.MoreVert,
-                    contentDescription = "More options",
-                    tint = p.textMuted,
-                    modifier = Modifier.size(20.dp)
-                )
+            if (file.progressPercent > 0) {
+                HubProgressBar(file.progressPercent / 100f, color, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
             }
         }
     }

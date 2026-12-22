@@ -41,11 +41,13 @@ import com.example.ui.theme.HubTheme
 fun HubDrawerContent(
     appState: AppState,
     uiState: HubUiState,
+    cloudState: com.example.cloud.CloudUiState,
     vm: MainViewModel,
     onCloseDrawer: () -> Unit
 ) {
     val p = HubTheme.palette
     val top = uiState.drawerStack.lastOrNull() ?: DrawerPage.ROOT
+    val activeLevel = appState.selectedAcademicLevel.ifBlank { LEVEL_YEAR_3 }
 
     ModalDrawerSheet(
         modifier = Modifier.widthIn(max = 326.dp),
@@ -61,18 +63,25 @@ fun HubDrawerContent(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Image(
-                    painter = painterResource(R.drawable.img_doc_tablet),
-                    contentDescription = stringResource(R.string.cd_profile_avatar),
-                    contentScale = ContentScale.Crop,
+                    painter = painterResource(R.drawable.medhub_logo),
+                    contentDescription = "MEDHUB logo",
+                    contentScale = ContentScale.Fit,
                     modifier = Modifier
                         .size(48.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .border(2.dp, p.accent, RoundedCornerShape(14.dp))
+                        .clip(RoundedCornerShape(12.dp))
                 )
                 Spacer(Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(appState.studentName, color = p.text, fontWeight = FontWeight.Bold, fontSize = 15.5.sp)
-                    Text(appState.stage, color = p.textMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        text = cloudState.user?.displayName ?: "MEDHUB",
+                        color = p.text, fontWeight = FontWeight.Bold, fontSize = 15.5.sp,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = shortLabelForLevel(activeLevel),
+                        color = p.textMuted, fontSize = 12.sp,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
             HorizontalDivider(color = p.border)
@@ -82,23 +91,35 @@ fun HubDrawerContent(
                     DrawerRow(Icons.Default.Home, "Home", null, active = uiState.route == AppRoute.HOME) {
                         vm.navigate(AppRoute.HOME); onCloseDrawer()
                     }
-                    DrawerRow(Icons.Default.School, "2027 Courses (Sem 1 & 2)", "7 official · 10 study tracks", hasArrow = true) {
+                    DrawerRow(Icons.Default.School, "My Courses", shortLabelForLevel(appState.selectedAcademicLevel.ifBlank { LEVEL_YEAR_3 }), hasArrow = true) {
                         vm.pushDrawer(DrawerPage.COURSES)
                     }
-                    DrawerRow(Icons.Default.Folder, "Library & Vault", "Notes, audio, video & exams", badge = "${appState.files.size}", hasArrow = true) {
+                    DrawerRow(Icons.Default.Medication, "Drug Library", "Diseases, profiles & principles", badge = "${DrugLibraryData.drugs.size}", active = uiState.route == AppRoute.DRUGS) {
+                        vm.navigate(AppRoute.DRUGS, drugTab = "search"); onCloseDrawer()
+                    }
+                    DrawerRow(Icons.Default.HealthAndSafety, "Health Education", "AMR, respiratory, vectors & WASH", badge = "${HealthEducationData.topics.size}", active = uiState.route == AppRoute.HEALTH_ED) {
+                        vm.navigate(AppRoute.HEALTH_ED); onCloseDrawer()
+                    }
+                    DrawerRow(Icons.Default.Folder, "Library & Vault", "Embedded viewer & offline vault", badge = "${appState.files.size}", hasArrow = true) {
                         vm.pushDrawer(DrawerPage.LIBRARY)
                     }
-                    DrawerRow(Icons.Default.Style, "Flashcards & Anki Import", "Review, create & bulk import", badge = "${vm.dueCards().size}", hasArrow = true) {
+                    DrawerRow(Icons.Default.Style, "Flashcards & Anki Import", "Queues, occlusion & bulk import", badge = "${vm.dueCards().size}", hasArrow = true) {
                         vm.pushDrawer(DrawerPage.CARDS)
                     }
                     DrawerSectionLabel("Clinical & Mastery")
+                    DrawerRow(Icons.Default.Quiz, "Question Bank", "MCQs with explanations", badge = "${appState.qbank.size}", active = uiState.route == AppRoute.QBANK) {
+                        vm.navigate(AppRoute.QBANK); onCloseDrawer()
+                    }
+                    DrawerRow(Icons.Default.EditNote, "Personal Notebook", "Course-linked study notes", badge = "${appState.notes.size}", active = uiState.route == AppRoute.NOTES) {
+                        vm.navigate(AppRoute.NOTES); onCloseDrawer()
+                    }
                     DrawerRow(Icons.Default.MedicalServices, "Clinical Case Library", "Interactive 8-step cases", badge = "${appState.cases.size}", active = uiState.route == AppRoute.CASES) {
                         vm.navigate(AppRoute.CASES, clearActiveCase = true); onCloseDrawer()
                     }
-                    DrawerRow(Icons.Default.MenuBook, "Medical Dictionary", "A–Z terms & abbreviations", badge = "${appState.dictionary.size}", active = uiState.route == AppRoute.DICTIONARY) {
+                    DrawerRow(Icons.Default.MenuBook, "Medical Dictionary", "Terms, roots & drug links", badge = "${appState.dictionary.size}", active = uiState.route == AppRoute.DICTIONARY) {
                         vm.navigate(AppRoute.DICTIONARY); onCloseDrawer()
                     }
-                    DrawerRow(Icons.Default.BarChart, "Performance Breakdown", "Subject & topic analytics", active = uiState.route == AppRoute.PERFORMANCE) {
+                    DrawerRow(Icons.Default.BarChart, "Performance Breakdown", "Mastery & activity analytics", active = uiState.route == AppRoute.PERFORMANCE) {
                         vm.navigate(AppRoute.PERFORMANCE); onCloseDrawer()
                     }
                     DrawerRow(Icons.Default.EmojiEvents, "Achievement Centre", "Real study badges", badge = "${appState.unlockedBadges.size}", active = uiState.route == AppRoute.ACHIEVEMENTS) {
@@ -113,6 +134,18 @@ fun HubDrawerContent(
                     }
                     DrawerRow(Icons.Default.Settings, "Settings", "Theme, weights & backup", active = uiState.route == AppRoute.SETTINGS) {
                         vm.navigate(AppRoute.SETTINGS, settingsTab = "appearance"); onCloseDrawer()
+                    }
+                    if (cloudState.user?.adminAccess == true) {
+                        DrawerSectionLabel("Administration")
+                        DrawerRow(
+                            Icons.Default.AdminPanelSettings,
+                            "Admin Upload Centre",
+                            "Official files, decks & moderation",
+                            badge = cloudState.adminCommunityQueue.count { it.status == "pending" }.takeIf { it > 0 }?.toString(),
+                            active = uiState.route == AppRoute.ADMIN_UPLOAD
+                        ) {
+                            vm.navigate(AppRoute.ADMIN_UPLOAD); onCloseDrawer()
+                        }
                     }
                 }
             }
@@ -153,23 +186,41 @@ fun HubDrawerContent(
             LazyColumn(modifier = Modifier.weight(1f)) {
                 when (top) {
                     DrawerPage.COURSES -> {
-                        item { DrawerSectionLabel("Semester 1") }
-                        items(appState.courses.filter { it.semester == "Semester 1" }, key = { it.id }) { c ->
+                        val activeLevel = appState.selectedAcademicLevel.ifBlank { LEVEL_YEAR_3 }
+                        val levelCourses = coursesForLevel(appState.courses, activeLevel)
+                        val levelTitle = if (activeLevel == LEVEL_YEAR_2) "2nd Year Med (New)" else "3rd Year Med (Old)"
+                        val sem1 = levelCourses.filter { it.semester == "Semester 1" }
+                        val sem2 = levelCourses.filter { it.semester == "Semester 2" }
+                        item { DrawerSectionLabel("$levelTitle — Semester 1") }
+                        items(sem1, key = { it.id }) { c ->
                             DrawerRow(Icons.Default.School, c.name, c.code) {
                                 vm.navigate(AppRoute.COURSE, courseId = c.id, courseTab = "overview")
                                 onCloseDrawer()
                             }
                         }
-                        item { DrawerSectionLabel("Semester 2") }
-                        items(appState.courses.filter { it.semester == "Semester 2" }, key = { it.id }) { c ->
-                            DrawerRow(Icons.Default.School, c.name, c.code) {
-                                vm.navigate(AppRoute.COURSE, courseId = c.id, courseTab = "overview")
+                        if (sem2.isNotEmpty()) {
+                            item { DrawerSectionLabel("$levelTitle — Semester 2") }
+                            items(sem2, key = { it.id }) { c ->
+                                DrawerRow(Icons.Default.School, c.name, c.code) {
+                                    vm.navigate(AppRoute.COURSE, courseId = c.id, courseTab = "overview")
+                                    onCloseDrawer()
+                                }
+                            }
+                        }
+                        item {
+                            DrawerSectionLabel("Switch Academic Year")
+                            DrawerRow(Icons.Default.SwapHoriz, "Change Academic Level", "Switch between Y2 & Y3 in Settings") {
+                                vm.navigate(AppRoute.SETTINGS, settingsTab = "appearance")
                                 onCloseDrawer()
                             }
                         }
                     }
                     DrawerPage.LIBRARY -> {
                         item {
+                            DrawerRow(Icons.Default.CloudDownload, "Official Resources", "Admin-managed library", badge = "${cloudState.officialResources.size}") { vm.navigate(AppRoute.LIBRARY, libTab = "official"); onCloseDrawer() }
+                            DrawerRow(Icons.Default.CollectionsBookmark, "Official Flashcard Decks", "Preview & safe SM-2 sync", badge = "${cloudState.officialDecks.size}") { vm.navigate(AppRoute.LIBRARY, libTab = "decks"); onCloseDrawer() }
+                            DrawerRow(Icons.Default.UploadFile, "My Uploads", "Personal local & cloud-backed", badge = "${appState.files.count { it.storageSource == "local" || it.storageSource == "cloud_personal" }}") { vm.navigate(AppRoute.LIBRARY, libTab = "uploads"); onCloseDrawer() }
+                            DrawerRow(Icons.Default.Groups, "Community Resources", "Moderated peer uploads", badge = "${cloudState.approvedCommunity.size}") { vm.navigate(AppRoute.LIBRARY, libTab = "community"); onCloseDrawer() }
                             DrawerRow(Icons.Default.Folder, "Categories", null) { vm.navigate(AppRoute.LIBRARY, libTab = "categories"); onCloseDrawer() }
                             DrawerRow(Icons.Default.Description, "Lecture Notes", null, badge = "${appState.files.count { it.category == "notes" }}") { vm.navigate(AppRoute.LIBRARY, libTab = "notes"); onCloseDrawer() }
                             DrawerRow(Icons.Default.Mic, "Lecture Recordings", null, badge = "${appState.files.count { it.category == "audio" }}") { vm.navigate(AppRoute.LIBRARY, libTab = "audio"); onCloseDrawer() }
@@ -244,6 +295,7 @@ private fun DrawerRow(
 fun HubModals(
     appState: AppState,
     uiState: HubUiState,
+    cloudState: com.example.cloud.CloudUiState,
     vm: MainViewModel,
     onPickVaultFile: (courseId: String, category: String, topicId: String) -> Unit
 ) {
@@ -257,10 +309,11 @@ fun HubModals(
             title = { Text("Upload to Course Vault", color = p.text, fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    val uploadCourses = coursesForLevel(appState.courses, appState.selectedAcademicLevel.ifBlank { LEVEL_YEAR_3 })
                     HubDropdownField(
                         label = "Course",
                         selectedText = vm.courseById(selCourse).name,
-                        options = appState.courses.map { it.id to "${it.name} (${it.code})" },
+                        options = uploadCourses.map { it.id to "${it.name} (${it.code})" },
                         onSelect = { selCourse = it }
                     )
                     listOf(
@@ -300,19 +353,59 @@ fun HubModals(
                     Spacer(Modifier.height(10.dp))
                     Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         if (ql.isEmpty()) {
-                            Text("Type a keyword to jump anywhere.", color = p.textMuted, fontSize = 13.sp)
+                            Text("Search across courses, Drug Library, Health Education, dictionary, flashcards, clinical cases, notes, and vault files.", color = p.textMuted, fontSize = 13.sp)
                         } else {
-                            appState.courses.filter { it.name.lowercase().contains(ql) || it.code.lowercase().contains(ql) }.forEach { c ->
-                                SearchResultRow(c.name, c.code) {
+                            coursesForLevel(appState.courses, appState.selectedAcademicLevel.ifBlank { LEVEL_YEAR_3 })
+                                .filter { it.name.lowercase().contains(ql) || it.code.lowercase().contains(ql) }.forEach { c ->
+                                SearchResultRow(c.name, "Course · ${c.code}") {
                                     vm.setShowSearchModal(false)
                                     vm.navigate(AppRoute.COURSE, courseId = c.id, courseTab = "overview")
                                 }
                             }
-                            appState.dictionary.filter { it.term.lowercase().contains(ql) || it.abbr.lowercase().contains(ql) }.forEach { d ->
+                            DrugLibraryData.search(q).take(8).forEach { hit ->
+                                when (hit) {
+                                    is DrugSearchHit.DiseaseHit -> SearchResultRow(hit.topic.title, "Drug Topic") {
+                                        vm.setShowSearchModal(false)
+                                        vm.openDiseaseTopic(hit.topic.id)
+                                    }
+                                    is DrugSearchHit.DrugHit -> SearchResultRow(hit.drug.genericName, "Drug · ${hit.drug.pharmacologicalClass}") {
+                                        vm.setShowSearchModal(false)
+                                        vm.openDrugProfile(hit.drug.id)
+                                    }
+                                    is DrugSearchHit.PrincipleHit -> SearchResultRow(hit.principle.title, "Pharm Principle") {
+                                        vm.setShowSearchModal(false)
+                                        vm.openPharmPrinciple(hit.principle.id)
+                                    }
+                                    is DrugSearchHit.GuidelineHit -> SearchResultRow(hit.guideline.title, "Guideline") {
+                                        vm.setShowSearchModal(false)
+                                        vm.navigate(AppRoute.DRUGS, drugTab = "guidelines")
+                                    }
+                                }
+                            }
+                            HealthEducationData.search(q).take(6).forEach { ht ->
+                                SearchResultRow(ht.title, "Health Ed") {
+                                    vm.setShowSearchModal(false)
+                                    vm.openHealthTopic(ht.id)
+                                }
+                            }
+                            appState.dictionary.filter { it.term.lowercase().contains(ql) || it.abbr.lowercase().contains(ql) || it.def.lowercase().contains(ql) }.take(6).forEach { d ->
                                 SearchResultRow(d.term, "Dictionary") {
                                     vm.setShowSearchModal(false)
                                     vm.setDictQuery(d.term)
                                     vm.navigate(AppRoute.DICTIONARY)
+                                }
+                            }
+                            appState.cards.filter { it.front.lowercase().contains(ql) || it.back.lowercase().contains(ql) }.take(6).forEach { cd ->
+                                SearchResultRow(cd.front, "Flashcard") {
+                                    vm.setShowSearchModal(false)
+                                    vm.openDeck(cd.courseId)
+                                }
+                            }
+                            appState.notes.filter { it.title.lowercase().contains(ql) || it.content.lowercase().contains(ql) }.take(6).forEach { n ->
+                                SearchResultRow(n.title, "Note") {
+                                    vm.setShowSearchModal(false)
+                                    vm.setNoteSearchQuery(n.title)
+                                    vm.navigate(AppRoute.NOTES)
                                 }
                             }
                             appState.cases.filter { it.title.lowercase().contains(ql) }.forEach { cs ->
@@ -476,19 +569,110 @@ fun HubModals(
 
     val fileTarget = uiState.fileActionTarget
     if (fileTarget != null) {
+        var renameDraft by remember(fileTarget.id) { mutableStateOf(fileTarget.name) }
+        val isOfficialCopy = fileTarget.storageSource == "official_download"
+        val isPersonal = fileTarget.storageSource == "local" || fileTarget.storageSource == "cloud_personal"
+        val course = vm.courseById(fileTarget.courseId)
+        val activeLevel = appState.selectedAcademicLevel.ifBlank { LEVEL_YEAR_3 }
+
         AlertDialog(
             onDismissRequest = { vm.setFileActionTarget(null) },
             containerColor = p.bgElev,
             title = { Text(fileTarget.name, color = p.text, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis) },
-            text = { Text("${vm.courseById(fileTarget.courseId).name} · ${fmtSize(fileTarget.size)}", color = p.textMuted) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("${course.name} · ${fmtSize(fileTarget.size)}", color = p.textMuted, fontSize = 12.5.sp)
+                    HubPill(
+                        when (fileTarget.storageSource) {
+                            "official_download" -> "Official Offline Copy (v${fileTarget.version})"
+                            "community_download" -> "Community Offline Copy"
+                            "cloud_personal" -> "Personal · Cloud Backed"
+                            else -> "Personal · Local Only"
+                        },
+                        if (isOfficialCopy) PillTone.EMERALD else if (fileTarget.storageSource == "cloud_personal") PillTone.TEAL else PillTone.AMBER
+                    )
+                    if (isPersonal) {
+                        OutlinedTextField(
+                            value = renameDraft,
+                            onValueChange = { renameDraft = it },
+                            label = { Text("Rename file") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        if (renameDraft.trim() != fileTarget.name && renameDraft.isNotBlank()) {
+                            OutlinedButton(
+                                onClick = { vm.renameVaultFile(fileTarget.id, renameDraft) },
+                                modifier = Modifier.fillMaxWidth()
+                            ) { Text("Save Name", color = p.accent) }
+                        }
+                        if (cloudState.user != null) {
+                            if (fileTarget.storageSource == "local") {
+                                OutlinedButton(
+                                    onClick = {
+                                        vm.cloud.backupPersonalFileToCloud(fileTarget, activeLevel, course.semester)
+                                        vm.setFileActionTarget(null)
+                                    },
+                                    border = BorderStroke(1.dp, p.teal),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) { Text("Back Up to Private Cloud", color = p.teal) }
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    vm.setFileActionTarget(null)
+                                    vm.setCommunitySubmitTarget(fileTarget)
+                                },
+                                border = BorderStroke(1.dp, p.accent),
+                                modifier = Modifier.fillMaxWidth()
+                            ) { Text("Submit to Community Review", color = p.accent) }
+                        }
+                    } else if (isOfficialCopy) {
+                        Text("Removing this copy only frees device storage. The official cloud resource remains available.", color = p.textMuted, fontSize = 11.5.sp)
+                    }
+                }
+            },
             dismissButton = {
-                TextButton(onClick = { vm.deleteFile(fileTarget) }) { Text("Delete", color = p.rose) }
+                TextButton(onClick = { vm.deleteFile(fileTarget) }) {
+                    Text(if (isOfficialCopy) "Remove Local" else "Delete", color = p.rose)
+                }
             },
             confirmButton = {
                 Button(
                     onClick = { vm.setFileActionTarget(null); vm.openFile(fileTarget) },
                     colors = ButtonDefaults.buttonColors(containerColor = p.accentStrong, contentColor = Color.White)
                 ) { Text("Open") }
+            }
+        )
+    }
+
+    val commTarget = uiState.communitySubmitTarget
+    if (commTarget != null) {
+        var cTitle by remember(commTarget.id) { mutableStateOf(commTarget.name.substringBeforeLast('.')) }
+        var cDesc by remember { mutableStateOf("") }
+        var cTags by remember { mutableStateOf("") }
+        val course = vm.courseById(commTarget.courseId)
+        val activeLevel = appState.selectedAcademicLevel.ifBlank { LEVEL_YEAR_3 }
+        AlertDialog(
+            onDismissRequest = { vm.setCommunitySubmitTarget(null) },
+            containerColor = p.bgElev,
+            title = { Text("Submit to Community Library", color = p.text, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Submissions are voluntary and stay pending until reviewed by an administrator. Your personal upload stays private and untouched.", color = p.textMuted, fontSize = 12.sp)
+                    OutlinedTextField(value = cTitle, onValueChange = { cTitle = it }, label = { Text("Title") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = cDesc, onValueChange = { cDesc = it }, label = { Text("Short description") }, minLines = 2, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = cTags, onValueChange = { cTags = it }, label = { Text("Tags (comma-separated)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                }
+            },
+            dismissButton = { TextButton(onClick = { vm.setCommunitySubmitTarget(null) }) { Text("Cancel", color = p.textMuted) } },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        vm.cloud.submitPersonalToCommunity(commTarget, cTitle, cDesc, activeLevel, course.semester, cTags) {
+                            vm.setCommunitySubmitTarget(null)
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = p.accentStrong, contentColor = Color.White)
+                ) { Text("Submit for Review") }
             }
         )
     }

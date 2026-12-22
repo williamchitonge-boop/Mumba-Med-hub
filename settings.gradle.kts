@@ -19,5 +19,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "Mumba Med Hub"
+rootProject.name = "MEDHUB"
 include(":app")

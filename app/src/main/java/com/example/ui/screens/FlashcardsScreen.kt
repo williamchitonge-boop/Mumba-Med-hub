@@ -9,6 +9,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -29,6 +30,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.rememberAsyncImagePainter
@@ -41,6 +43,7 @@ import com.example.ui.theme.HubTheme
 import java.io.File
 import kotlin.math.abs
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 @Composable
 fun FlashcardsScreen(
@@ -49,21 +52,104 @@ fun FlashcardsScreen(
     vm: MainViewModel,
     onPickOcclusionImage: () -> Unit,
     onPickDeckFile: () -> Unit,
-    onPickRowImage: (Int) -> Unit
+    onPickRowImage: (Int) -> Unit,
+    onExportFlashcardsJson: () -> Unit,
+    onImportFlashcardsJson: () -> Unit
 ) {
     val p = HubTheme.palette
+
+    // Final Import Summary dialog (shown regardless of current tab after confirmImport)
+    val summary = uiState.importSummary
+    if (summary != null) {
+        AlertDialog(
+            onDismissRequest = { vm.dismissImportSummary() },
+            containerColor = p.bgElev,
+            title = { Text("Import Summary", color = p.text, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SummaryMetricRow("Cards imported", "${summary.imported}", p.emerald)
+                    SummaryMetricRow("Rows skipped (excluded)", "${summary.skipped}", p.textMuted)
+                    SummaryMetricRow("Duplicates skipped", "${summary.duplicates}", p.amber)
+                    SummaryMetricRow("Malformed / missing fields", "${summary.invalid}", p.rose)
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = { vm.dismissImportSummary() },
+                    colors = ButtonDefaults.buttonColors(containerColor = p.accentStrong, contentColor = Color.White),
+                    modifier = Modifier.testTag("imp_summary_done_btn")
+                ) { Text("Done") }
+            }
+        )
+    }
+
     when (uiState.cardsTab) {
         "review" -> {
-            val due = vm.dueCards(uiState.fcFilterCourseId)
+            val allCount = vm.filteredReviewCards(uiState.fcFilterCourseId, "all").size
+            val newCount = vm.filteredReviewCards(uiState.fcFilterCourseId, "new").size
+            val learnCount = vm.filteredReviewCards(uiState.fcFilterCourseId, "learning").size
+            val revCount = vm.filteredReviewCards(uiState.fcFilterCourseId, "review").size
+            val mistakeCount = vm.filteredReviewCards(uiState.fcFilterCourseId, "mistakes").size
+
+            val queue = vm.filteredReviewCards(uiState.fcFilterCourseId, uiState.fcQueueFilter)
+
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(bottom = 32.dp)
             ) {
-                if (due.isEmpty()) {
+                item {
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        val pills = listOf(
+                            Triple("all", "Due ($allCount)", PillTone.ACCENT),
+                            Triple("new", "New ($newCount)", PillTone.TEAL),
+                            Triple("learning", "Learning ($learnCount)", PillTone.AMBER),
+                            Triple("review", "Review ($revCount)", PillTone.EMERALD),
+                            Triple("mistakes", "Mistakes ($mistakeCount)", PillTone.ROSE)
+                        )
+                        items(pills, key = { it.first }) { (key, label, _) ->
+                            val active = uiState.fcQueueFilter == key
+                            Surface(
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .clickable { vm.setFcQueueFilter(key) }
+                                    .testTag("fc_queue_$key"),
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (active) p.accentStrong else p.card,
+                                border = BorderStroke(1.dp, if (active) p.accent else p.border)
+                            ) {
+                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp)) {
+                                    Text(label, color = if (active) Color.White else p.text, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                        }
+                    }
+                    if (uiState.fcFilterCourseId != null) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            HubPill("Course: ${vm.courseById(uiState.fcFilterCourseId).code}", PillTone.TEAL)
+                            TextButton(onClick = { vm.navigate(AppRoute.CARDS, cardsTab = "review") }) {
+                                Text("Show All Courses", color = p.accent, fontSize = 11.5.sp)
+                            }
+                        }
+                    }
+                }
+                if (queue.isEmpty()) {
                     item {
                         EmptyStateBox(
-                            title = "All caught up!",
-                            message = "No flashcards due right now. Create new cards or import an Anki-style TXT/CSV/TSV deck.",
+                            title = when (uiState.fcQueueFilter) {
+                                "mistakes" -> "Mistake Notebook is clear!"
+                                "new" -> "No new cards"
+                                "learning" -> "No learning cards"
+                                "review" -> "No mature reviews due"
+                                else -> "All caught up!"
+                            },
+                            message = "Switch queues above, create new cards, or import an Anki-style TXT/CSV/TSV deck.",
                             actionLabel = "+ Create",
                             onAction = { vm.setCardsTab("create") },
                             secondaryLabel = "Bulk Import",
@@ -71,20 +157,31 @@ fun FlashcardsScreen(
                         )
                     }
                 } else {
-                    val idx = uiState.fcIndex.coerceIn(0, due.lastIndex)
-                    val card = due[idx]
+                    val idx = uiState.fcIndex.coerceIn(0, queue.lastIndex)
+                    val card = queue[idx]
                     val course = vm.courseById(card.courseId)
+                    val hasOcclusion = card.imgPath.isNotBlank() && card.occBoxes.isNotEmpty()
+                    val normalizedBoxes = card.occBoxes.mapIndexed { bIdx, b ->
+                        if (b.id.isBlank()) b.copy(id = "${card.id}_box_$bIdx") else b
+                    }
+                    val allRevealed = hasOcclusion && normalizedBoxes.all { it.id in uiState.fcRevealedBoxIds }
+
                     item {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                                .padding(horizontal = 14.dp, vertical = 6.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            HubPill(card.deckName.ifBlank { course.name }, PillTone.ACCENT)
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                HubPill(card.deckName.ifBlank { course.code }, PillTone.ACCENT)
+                                if (card.lastRatedHard || card.lapses > 0) {
+                                    HubPill("Mistake ×${card.lapses.coerceAtLeast(1)}", PillTone.ROSE)
+                                }
+                            }
                             Text(
-                                text = "Card ${idx + 1} of ${due.size}",
+                                text = "Card ${idx + 1} of ${queue.size}",
                                 color = p.textMuted,
                                 fontSize = 12.5.sp
                             )
@@ -101,7 +198,7 @@ fun FlashcardsScreen(
                             border = BorderStroke(1.dp, p.border)
                         ) {
                             Column(
-                                modifier = Modifier.padding(horizontal = 18.dp, vertical = 22.dp),
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 18.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.Center
                             ) {
@@ -112,44 +209,101 @@ fun FlashcardsScreen(
                                     fontWeight = FontWeight.Bold,
                                     letterSpacing = 0.8.sp
                                 )
-                                Spacer(Modifier.height(10.dp))
+                                Spacer(Modifier.height(8.dp))
                                 Text(
                                     text = if (uiState.fcFlipped) card.back else card.front,
                                     color = p.text,
-                                    fontSize = 17.5.sp,
+                                    fontSize = 17.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     textAlign = TextAlign.Center
                                 )
                                 if (card.imgPath.isNotBlank()) {
                                     Spacer(Modifier.height(12.dp))
-                                    Box(
+                                    // Independent interactive occlusion box overlays
+                                    BoxWithConstraints(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .height(210.dp)
+                                            .height(230.dp)
                                             .clip(RoundedCornerShape(10.dp))
                                             .background(Color(0xFF0F0F14))
                                     ) {
+                                        val containerW = constraints.maxWidth.toFloat()
+                                        val containerH = constraints.maxHeight.toFloat()
                                         Image(
                                             painter = rememberAsyncImagePainter(File(card.imgPath)),
                                             contentDescription = card.front,
                                             contentScale = ContentScale.Fit,
                                             modifier = Modifier.fillMaxSize()
                                         )
-                                        if (!uiState.fcFlipped && card.occBoxes.isNotEmpty()) {
-                                            Canvas(modifier = Modifier.fillMaxSize()) {
-                                                card.occBoxes.forEach { b ->
-                                                    drawRect(
-                                                        color = Color(0xFF8B5CF6),
-                                                        topLeft = Offset(b.x * size.width, b.y * size.height),
-                                                        size = Size(b.w * size.width, b.h * size.height)
-                                                    )
-                                                    drawRect(
-                                                        color = Color.White,
-                                                        topLeft = Offset(b.x * size.width, b.y * size.height),
-                                                        size = Size(b.w * size.width, b.h * size.height),
-                                                        style = Stroke(width = 3f)
-                                                    )
+                                        if (hasOcclusion) {
+                                            normalizedBoxes.forEachIndexed { bIdx, b ->
+                                                val revealed = b.id in uiState.fcRevealedBoxIds
+                                                val bx = (b.x * containerW).roundToInt()
+                                                val by = (b.y * containerH).roundToInt()
+                                                val bw = ((b.w * containerW).coerceAtLeast(36f)).toDpFromPx()
+                                                val bh = ((b.h * containerH).coerceAtLeast(28f)).toDpFromPx()
+                                                Box(
+                                                    modifier = Modifier
+                                                        .offset { IntOffset(bx, by) }
+                                                        .size(bw, bh)
+                                                        .background(
+                                                            if (revealed) Color(0x2810B981) else Color(0xEE8B5CF6),
+                                                            RoundedCornerShape(4.dp)
+                                                        )
+                                                        .border(
+                                                            width = if (revealed) 1.5.dp else 2.dp,
+                                                            color = if (revealed) Color(0xFF10B981) else Color.White,
+                                                            shape = RoundedCornerShape(4.dp)
+                                                        )
+                                                        .clickable { vm.toggleRevealBox(b.id) }
+                                                        .testTag("occ_box_$bIdx"),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    if (!revealed) {
+                                                        Text(
+                                                            text = b.label.ifBlank { "${bIdx + 1}" },
+                                                            color = Color.White,
+                                                            fontSize = 10.sp,
+                                                            fontWeight = FontWeight.Bold,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                            modifier = Modifier.padding(horizontal = 2.dp)
+                                                        )
+                                                    }
                                                 }
+                                            }
+                                        }
+                                    }
+                                    if (hasOcclusion) {
+                                        Spacer(Modifier.height(8.dp))
+                                        Text(
+                                            text = "Tap individual boxes to reveal or hide independently (${uiState.fcRevealedBoxIds.intersect(normalizedBoxes.map { it.id }.toSet()).size}/${normalizedBoxes.size} revealed)",
+                                            color = p.accent,
+                                            fontSize = 11.sp,
+                                            textAlign = TextAlign.Center
+                                        )
+                                        Spacer(Modifier.height(6.dp))
+                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            OutlinedButton(
+                                                onClick = {
+                                                    if (allRevealed) vm.hideAllBoxes()
+                                                    else vm.revealAllBoxes(normalizedBoxes.map { it.id })
+                                                },
+                                                border = BorderStroke(1.dp, p.border),
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                                            ) {
+                                                Text(
+                                                    if (allRevealed) "Hide All Boxes" else "Reveal All Boxes",
+                                                    color = p.text,
+                                                    fontSize = 11.5.sp
+                                                )
+                                            }
+                                            OutlinedButton(
+                                                onClick = { vm.openEditOcclusionCard(card.id) },
+                                                border = BorderStroke(1.dp, p.accent.copy(alpha = 0.45f)),
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                                            ) {
+                                                Text("Edit Boxes", color = p.accent, fontSize = 11.5.sp)
                                             }
                                         }
                                     }
@@ -163,9 +317,9 @@ fun FlashcardsScreen(
                                         textAlign = TextAlign.Center
                                     )
                                 }
-                                Spacer(Modifier.height(14.dp))
+                                Spacer(Modifier.height(12.dp))
                                 Text(
-                                    text = if (uiState.fcFlipped) "Rate recall below" else "Tap card to reveal answer",
+                                    text = if (uiState.fcFlipped) "Rate recall below" else "Tap card surface to flip text",
                                     color = p.textMuted,
                                     fontSize = 11.5.sp
                                 )
@@ -212,6 +366,7 @@ fun FlashcardsScreen(
         }
         "create" -> {
             var courseId by remember { mutableStateOf(uiState.courseId) }
+            var topicTag by remember { mutableStateOf("") }
             var front by remember { mutableStateOf("") }
             var back by remember { mutableStateOf("") }
             var extra by remember { mutableStateOf("") }
@@ -223,13 +378,23 @@ fun FlashcardsScreen(
                     HubPanel {
                         Text("Create Single Flashcard", color = p.text, fontWeight = FontWeight.Bold, fontSize = 15.5.sp)
                         Spacer(Modifier.height(10.dp))
+                        val levelCourses = coursesForLevel(appState.courses, appState.selectedAcademicLevel.ifBlank { LEVEL_YEAR_3 })
                         HubDropdownField(
                             label = "Course / Deck",
                             selectedText = vm.courseById(courseId).name,
-                            options = appState.courses.map { it.id to it.name },
+                            options = levelCourses.map { it.id to "${it.code} · ${it.name}" },
                             onSelect = { courseId = it }
                         )
-                        Spacer(Modifier.height(10.dp))
+                        Spacer(Modifier.height(8.dp))
+                        HubFieldLabel("Topic Tag (Optional)")
+                        OutlinedTextField(
+                            value = topicTag,
+                            onValueChange = { topicTag = it },
+                            placeholder = { Text("e.g., Tuberculosis, Renal Clearance") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Spacer(Modifier.height(8.dp))
                         HubFieldLabel("Front (Question)")
                         OutlinedTextField(
                             value = front,
@@ -237,7 +402,7 @@ fun FlashcardsScreen(
                             placeholder = { Text("Enter question...") },
                             modifier = Modifier.fillMaxWidth().testTag("fc_front_input")
                         )
-                        Spacer(Modifier.height(10.dp))
+                        Spacer(Modifier.height(8.dp))
                         HubFieldLabel("Back (Answer)")
                         OutlinedTextField(
                             value = back,
@@ -246,7 +411,7 @@ fun FlashcardsScreen(
                             minLines = 3,
                             modifier = Modifier.fillMaxWidth().testTag("fc_back_input")
                         )
-                        Spacer(Modifier.height(10.dp))
+                        Spacer(Modifier.height(8.dp))
                         HubFieldLabel("Extra Info (Optional)")
                         OutlinedTextField(
                             value = extra,
@@ -258,12 +423,13 @@ fun FlashcardsScreen(
                         Button(
                             onClick = {
                                 if (front.isNotBlank() && back.isNotBlank()) {
-                                    vm.createFlashcard(courseId, front, back, extra)
+                                    vm.createFlashcard(courseId, front, back, extra, topicTag)
                                     front = ""
                                     back = ""
                                     extra = ""
+                                    topicTag = ""
                                 } else {
-                                    vm.createFlashcard(courseId, front, back, extra)
+                                    vm.createFlashcard(courseId, front, back, extra, topicTag)
                                 }
                             },
                             colors = ButtonDefaults.buttonColors(containerColor = p.accentStrong, contentColor = Color.White),
@@ -284,14 +450,35 @@ fun FlashcardsScreen(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(top = 8.dp, bottom = 32.dp)
             ) {
-                items(appState.courses, key = { it.id }) { c ->
+                item {
+                    HubPanel {
+                        Text("Flashcard Backup (JSON)", color = p.text, fontWeight = FontWeight.Bold, fontSize = 14.5.sp)
+                        Spacer(Modifier.height(4.dp))
+                        Text("Export or import all flashcards independently of full app backups.", color = p.textMuted, fontSize = 12.sp)
+                        Spacer(Modifier.height(10.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = onExportFlashcardsJson,
+                                colors = ButtonDefaults.buttonColors(containerColor = p.accentStrong, contentColor = Color.White),
+                                modifier = Modifier.weight(1f).testTag("fc_export_json_btn")
+                            ) { Text("Export JSON", fontSize = 12.sp) }
+                            OutlinedButton(
+                                onClick = onImportFlashcardsJson,
+                                border = BorderStroke(1.dp, p.accent.copy(alpha = 0.45f)),
+                                modifier = Modifier.weight(1f).testTag("fc_import_json_btn")
+                            ) { Text("Import JSON", color = p.accent, fontSize = 12.sp) }
+                        }
+                    }
+                }
+                val levelCourses = coursesForLevel(appState.courses, appState.selectedAcademicLevel.ifBlank { LEVEL_YEAR_3 })
+                items(levelCourses, key = { it.id }) { c ->
                     val total = appState.cards.count { it.courseId == c.id }
                     val due = vm.dueCards(c.id).size
                     VisualRowCard(
                         imageRes = imgResFor(c.imgKey),
                         icon = Icons.Default.Style,
                         title = c.name,
-                        subtitle = "$total card(s) · $due due",
+                        subtitle = "${c.code} · $total card(s) · $due due",
                         badge = c.code.substringBefore(' ')
                     ) { vm.openDeck(c.id) }
                 }
@@ -306,6 +493,25 @@ fun FlashcardsScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun Float.toDpFromPx(): androidx.compose.ui.unit.Dp {
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    return with(density) { this@toDpFromPx.toDp() }
+}
+
+@Composable
+private fun SummaryMetricRow(label: String, value: String, color: Color) {
+    val p = HubTheme.palette
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(label, color = p.text, fontSize = 13.sp)
+        Text(value, color = color, fontSize = 14.sp, fontWeight = FontWeight.Bold)
     }
 }
 
@@ -328,7 +534,7 @@ private fun OcclusionBuilderTab(
         item {
             if (draft == null) {
                 HubPanel {
-                    Text("Image Occlusion (Manual)", color = p.text, fontWeight = FontWeight.Bold, fontSize = 15.5.sp)
+                    Text("Image Occlusion (Independent Boxes)", color = p.text, fontWeight = FontWeight.Bold, fontSize = 15.5.sp)
                     Spacer(Modifier.height(12.dp))
                     Surface(
                         modifier = Modifier
@@ -353,7 +559,7 @@ private fun OcclusionBuilderTab(
                             )
                             Spacer(Modifier.height(4.dp))
                             Text(
-                                "Drag on the image to draw hide boxes over labels you want to test yourself on.",
+                                "Drag on the image to draw hide boxes. During review, each box reveals and hides independently.",
                                 color = p.textMuted,
                                 fontSize = 12.5.sp,
                                 textAlign = TextAlign.Center
@@ -373,19 +579,25 @@ private fun OcclusionBuilderTab(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Draw Occlusion Boxes", color = p.text, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                        Text(
+                            if (draft.editingCardId != null) "Edit Occlusion Boxes" else "Draw Occlusion Boxes",
+                            color = p.text,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 15.sp
+                        )
                         TextButton(onClick = { vm.clearOcclusionDraft() }) {
-                            Text("Change Image", color = p.accent, fontSize = 12.sp)
+                            Text(if (draft.editingCardId != null) "Cancel" else "Change Image", color = p.accent, fontSize = 12.sp)
                         }
                     }
+                    val occLevelCourses = coursesForLevel(appState.courses, appState.selectedAcademicLevel.ifBlank { LEVEL_YEAR_3 })
                     HubDropdownField(
                         label = "Course",
                         selectedText = vm.courseById(draft.courseId).name,
-                        options = appState.courses.map { it.id to it.name },
+                        options = occLevelCourses.map { it.id to "${it.code} · ${it.name}" },
                         onSelect = { vm.updateOcclusionCourse(it) }
                     )
                     Spacer(Modifier.height(8.dp))
-                    HubFieldLabel("Prompt Title (Optional)")
+                    HubFieldLabel("Prompt Title")
                     OutlinedTextField(
                         value = draft.title,
                         onValueChange = { vm.updateOcclusionTitle(it) },
@@ -473,17 +685,42 @@ private fun OcclusionBuilderTab(
                             }
                         }
                     }
+                    if (draft.boxes.isNotEmpty()) {
+                        Spacer(Modifier.height(10.dp))
+                        Text("Occlusion Boxes (rename or delete individually):", color = p.text, fontWeight = FontWeight.SemiBold, fontSize = 12.5.sp)
+                        Spacer(Modifier.height(6.dp))
+                        draft.boxes.forEachIndexed { i, b ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 3.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedTextField(
+                                    value = b.label,
+                                    onValueChange = { vm.updateOcclusionBoxLabel(b.id, it) },
+                                    label = { Text("Box ${i + 1}") },
+                                    singleLine = true,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                IconButton(onClick = { vm.deleteOcclusionBox(b.id) }) {
+                                    Icon(Icons.Default.DeleteOutline, contentDescription = "Delete box", tint = p.rose)
+                                }
+                            }
+                        }
+                    }
                     Spacer(Modifier.height(10.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick = { vm.undoOcclusionBox() }, border = BorderStroke(1.dp, p.border)) {
-                            Text("Undo Last Box", color = p.text)
+                            Text("Undo Last", color = p.text)
                         }
                         Button(
                             onClick = { vm.saveOcclusionCard() },
                             colors = ButtonDefaults.buttonColors(containerColor = p.accentStrong, contentColor = Color.White),
                             modifier = Modifier.weight(1f).testTag("occ_save_btn")
                         ) {
-                            Text("Save Card (${draft.boxes.size})")
+                            Text(if (draft.editingCardId != null) "Save Changes (${draft.boxes.size})" else "Save Card (${draft.boxes.size})")
                         }
                     }
                 }
@@ -502,6 +739,54 @@ private fun AnkiImportTab(
 ) {
     val p = HubTheme.palette
     val draft = uiState.importDraft
+
+    // Separate Row Edit Dialog (never inline editing inside table/list)
+    val editIdx = uiState.editingImportRowIdx
+    if (draft != null && editIdx != null && editIdx in draft.rows.indices) {
+        val row = draft.rows[editIdx]
+        var editFront by remember(editIdx, row.id) { mutableStateOf(row.cols.getOrNull(draft.frontCol).orEmpty()) }
+        var editBack by remember(editIdx, row.id) { mutableStateOf(if (draft.backCol >= 0) row.cols.getOrNull(draft.backCol).orEmpty() else "") }
+        var editExtra by remember(editIdx, row.id) { mutableStateOf(if (draft.extraCol >= 0) row.cols.getOrNull(draft.extraCol).orEmpty() else "") }
+        AlertDialog(
+            onDismissRequest = { vm.setEditingImportRow(null) },
+            containerColor = p.bgElev,
+            title = { Text("Edit Import Row #${editIdx + 1}", color = p.text, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = editFront,
+                        onValueChange = { editFront = it },
+                        label = { Text("Front (Question)") },
+                        minLines = 2,
+                        modifier = Modifier.fillMaxWidth().testTag("imp_edit_front")
+                    )
+                    OutlinedTextField(
+                        value = editBack,
+                        onValueChange = { editBack = it },
+                        label = { Text("Back (Answer)") },
+                        minLines = 2,
+                        modifier = Modifier.fillMaxWidth().testTag("imp_edit_back")
+                    )
+                    OutlinedTextField(
+                        value = editExtra,
+                        onValueChange = { editExtra = it },
+                        label = { Text("Extra Info (Optional)") },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { vm.setEditingImportRow(null) }) { Text("Cancel", color = p.textMuted) }
+            },
+            confirmButton = {
+                Button(
+                    onClick = { vm.updateImportRowCols(editIdx, editFront, editBack, editExtra) },
+                    colors = ButtonDefaults.buttonColors(containerColor = p.accentStrong, contentColor = Color.White),
+                    modifier = Modifier.testTag("imp_edit_save_btn")
+                ) { Text("Save Row") }
+            }
+        )
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -550,7 +835,7 @@ private fun AnkiImportTab(
                             )
                             Spacer(Modifier.height(4.dp))
                             Text(
-                                "Supports Tab, Comma, or Semicolon separators · UTF-8 · Quoted CSV · Optional extra info column",
+                                "Supports Tab, Comma, or Semicolon separators · Row Edit Dialog · Duplicate detection · Import summary",
                                 color = p.textMuted,
                                 fontSize = 12.sp,
                                 textAlign = TextAlign.Center
@@ -590,7 +875,7 @@ private fun AnkiImportTab(
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         KpiCard("$validCount", "Ready", p.emerald, Modifier.weight(1f))
-                        KpiCard("$invalidCount", "Malformed", p.rose, Modifier.weight(1f))
+                        KpiCard("$invalidCount", "Invalid", p.rose, Modifier.weight(1f))
                         KpiCard("$dupCount", "Duplicates", p.amber, Modifier.weight(1f))
                     }
                     Spacer(Modifier.height(10.dp))
@@ -602,7 +887,8 @@ private fun AnkiImportTab(
                             onSelect = { vm.updateImportSeparator(it.first()) },
                             modifier = Modifier.weight(1f)
                         )
-                        val deckOptions = appState.courses.map { it.id to it.name } + listOf("__new__" to "+ Create New Deck")
+                        val importLevelCourses = coursesForLevel(appState.courses, appState.selectedAcademicLevel.ifBlank { LEVEL_YEAR_3 })
+                        val deckOptions = importLevelCourses.map { it.id to "${it.code} · ${it.name}" } + listOf("__new__" to "+ Create New Deck")
                         HubDropdownField(
                             label = "Destination Deck",
                             selectedText = deckOptions.find { it.first == draft.targetDeck }?.second ?: "Course",
@@ -656,13 +942,28 @@ private fun AnkiImportTab(
                                 checked = draft.skipDuplicates,
                                 onCheckedChange = { vm.toggleImportSkipDuplicates(it) }
                             )
-                            Text("Skip duplicate fronts", color = p.text, fontSize = 13.sp)
+                            Text("Skip duplicates", color = p.text, fontSize = 12.5.sp)
                         }
-                        Button(
-                            onClick = { vm.confirmImport() },
-                            colors = ButtonDefaults.buttonColors(containerColor = p.accentStrong, contentColor = Color.White),
-                            modifier = Modifier.testTag("imp_confirm_btn")
-                        ) { Text("Import ($validCount)") }
+                        Row {
+                            TextButton(onClick = { vm.selectAllImportRows(true) }) {
+                                Text("Select All", color = p.accent, fontSize = 11.5.sp)
+                            }
+                            TextButton(onClick = { vm.selectAllImportRows(false) }) {
+                                Text("Deselect All", color = p.textMuted, fontSize = 11.5.sp)
+                            }
+                        }
+                    }
+                    if (uiState.isImportingCards) {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp), color = p.accent)
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Button(
+                        onClick = { vm.confirmImport() },
+                        enabled = !uiState.isImportingCards,
+                        colors = ButtonDefaults.buttonColors(containerColor = p.accentStrong, contentColor = Color.White),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("imp_confirm_btn")
+                    ) {
+                        Text(if (uiState.isImportingCards) "Importing..." else "Import Ready Cards ($validCount)", fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -676,24 +977,38 @@ private fun AnkiImportTab(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                            HubPill(
-                                text = when { !ok -> "Invalid"; r.duplicate -> "Duplicate"; else -> "Valid" },
-                                tone = when { !ok -> PillTone.ROSE; r.duplicate -> PillTone.AMBER; else -> PillTone.EMERALD }
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(
+                                checked = r.keep,
+                                onCheckedChange = { vm.toggleImportRowKeep(idx) }
                             )
-                            if (r.imgPath.isNotBlank()) HubPill("Img attached", PillTone.TEAL)
+                            HubPill(
+                                text = when {
+                                    !ok -> "Missing Field"
+                                    r.duplicate -> "Duplicate"
+                                    !r.keep -> "Skipped"
+                                    else -> "Ready"
+                                },
+                                tone = when {
+                                    !ok -> PillTone.ROSE
+                                    r.duplicate -> PillTone.AMBER
+                                    !r.keep -> PillTone.NEUTRAL
+                                    else -> PillTone.EMERALD
+                                }
+                            )
+                            if (r.imgPath.isNotBlank()) HubPill("Img", PillTone.TEAL)
                         }
                         Row {
-                            TextButton(onClick = { onPickRowImage(idx) }) {
-                                Text("Attach Img", color = p.accent, fontSize = 11.5.sp)
+                            TextButton(onClick = { vm.setEditingImportRow(idx) }) {
+                                Text("Edit", color = p.accent, fontSize = 11.5.sp)
                             }
-                            TextButton(onClick = { vm.toggleImportRowKeep(idx) }) {
-                                Text(if (r.keep) "Skip" else "Keep", color = p.textMuted, fontSize = 11.5.sp)
+                            TextButton(onClick = { onPickRowImage(idx) }) {
+                                Text("Img", color = p.text, fontSize = 11.5.sp)
                             }
                         }
                     }
-                    Text(f.ifBlank { "(Empty front)" }, color = if (r.keep) p.text else p.textMuted, fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
-                    Text(b.ifBlank { "(Empty back)" }, color = p.textMuted, fontSize = 12.5.sp)
+                    Text(f.ifBlank { "(Empty front — tap Edit)" }, color = if (r.keep) p.text else p.textMuted, fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
+                    Text(b.ifBlank { "(Empty back — tap Edit)" }, color = p.textMuted, fontSize = 12.5.sp)
                 }
             }
         }

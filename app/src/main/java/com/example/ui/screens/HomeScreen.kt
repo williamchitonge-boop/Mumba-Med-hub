@@ -62,20 +62,39 @@ fun HomeScreen(
     val dueCards = vm.dueCards().size
     val streak = calcStreak(appState.studyDates)
 
-    val slides = listOf(
-        HeroSlide(R.drawable.img_hero_heart, "Semester 1 · MBS 300", "Human Anatomy 2 & Clinicals"),
-        HeroSlide(R.drawable.img_dna_lab, "Semester 1 · MBS 310", "Human Physiology 2"),
-        HeroSlide(R.drawable.img_doc_tablet, "Daily Anki · 08:00–10:00", "Active Recall & Bulk Import"),
-        HeroSlide(R.drawable.img_books_lamp, "Semester 2 · MBS 320–340", "Pathology, Biochem & Labs")
-    )
+    val activeLevel = appState.selectedAcademicLevel.ifBlank { LEVEL_YEAR_3 }
+    val levelCourses = coursesForLevel(appState.courses, activeLevel)
+    val levelIds = levelCourses.map { it.id }.toSet()
+    val levelFiles = appState.files.filter { it.courseId in levelIds }
+    val levelNotes = appState.notes.filter { it.courseId in levelIds }
+    val levelQBank = appState.qbank.filter { it.courseId in levelIds }
+    val levelAttempts = appState.attempts.filter { it.courseId in levelIds }
+
+    val slides = if (activeLevel == LEVEL_YEAR_2) {
+        listOf(
+            HeroSlide(R.drawable.img_hero_heart, "Semester 1 · MBS 211", "Human Anatomy I"),
+            HeroSlide(R.drawable.img_dna_lab, "Semester 1 · MBS 221", "Human Physiology I"),
+            HeroSlide(R.drawable.img_doc_tablet, "Daily Anki · 08:00–10:00", "Active Recall & Bulk Import"),
+            HeroSlide(R.drawable.img_books_lamp, "Semester 2 · MBS 212–MPS 242", "Anatomy II, Biochem & Public Health")
+        )
+    } else {
+        listOf(
+            HeroSlide(R.drawable.img_hero_heart, "Semester 1 · MBS 300", "Human Anatomy 2 & Clinicals"),
+            HeroSlide(R.drawable.img_dna_lab, "Semester 1 · MBS 310", "Human Physiology 2"),
+            HeroSlide(R.drawable.img_doc_tablet, "Daily Anki · 08:00–10:00", "Active Recall & Bulk Import"),
+            HeroSlide(R.drawable.img_books_lamp, "Semester 2 · MBS 320–340", "Pathology, Biochem & Labs")
+        )
+    }
 
     val toolbox = listOf(
-        ToolboxItem("Lecture Notes", "${appState.files.count { it.category == "notes" }} files", R.drawable.img_books_lamp, "PDF"),
-        ToolboxItem("Recordings", "${appState.files.count { it.category == "audio" }} audio", R.drawable.img_dna_lab, "0.5x"),
+        ToolboxItem("Drug Library", "${DrugLibraryData.drugs.size} drugs · ${DrugLibraryData.diseaseTopics.size} topics", R.drawable.img_dna_lab, "PHARM"),
+        ToolboxItem("Health Education", "${HealthEducationData.topics.size} topics", R.drawable.img_books_lamp, "PUBH"),
+        ToolboxItem("Question Bank", "${levelQBank.size} MCQs", R.drawable.img_doc_tablet, "QBANK"),
+        ToolboxItem("Notebook", "${levelNotes.size} notes", R.drawable.img_books_lamp, "NOTES"),
+        ToolboxItem("Lecture Notes", "${levelFiles.count { it.category == "notes" }} files", R.drawable.img_books_lamp, "PDF"),
+        ToolboxItem("Recordings", "${levelFiles.count { it.category == "audio" }} audio", R.drawable.img_dna_lab, "0.5x"),
         ToolboxItem("Import Deck", "TXT/CSV/TSV", R.drawable.img_doc_tablet, "ANKI"),
-        ToolboxItem("Performance", "${appState.attempts.size} quizzes", R.drawable.img_hero_heart, "STATS"),
-        ToolboxItem("Dictionary", "${appState.dictionary.size} terms", R.drawable.img_books_lamp, "A–Z"),
-        ToolboxItem("Badges", "${appState.unlockedBadges.size} unlocked", R.drawable.img_doc_tablet, "WIN")
+        ToolboxItem("Performance", "${levelAttempts.size} quizzes", R.drawable.img_hero_heart, "STATS")
     )
 
     LaunchedEffect(uiState.heroIdx) {
@@ -156,6 +175,10 @@ fun HomeScreen(
                         HubPill("$dueCards cards due", PillTone.ACCENT)
                         HubPill("${streak}d streak", PillTone.TEAL)
                         HubPill("${appState.unlockedBadges.size} badges", PillTone.AMBER)
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    HubPill(shortLabelForLevel(activeLevel), PillTone.EMERALD) {
+                        vm.navigate(AppRoute.SETTINGS, settingsTab = "appearance")
                     }
                 }
             }
@@ -279,11 +302,13 @@ fun HomeScreen(
                     Spacer(Modifier.width(10.dp))
                     Button(
                         onClick = {
+                            val sem1 = levelCourses.filter { it.semester == "Semester 1" }
+                            val sem2 = levelCourses.filter { it.semester == "Semester 2" }
                             when (uiState.heroIdx) {
-                                0 -> vm.navigate(AppRoute.COURSE, courseId = "anatomy", courseTab = "overview")
-                                1 -> vm.navigate(AppRoute.COURSE, courseId = "physiology", courseTab = "overview")
+                                0 -> vm.navigate(AppRoute.COURSE, courseId = sem1.firstOrNull()?.id ?: uiState.courseId, courseTab = "overview")
+                                1 -> vm.navigate(AppRoute.COURSE, courseId = sem1.getOrNull(1)?.id ?: uiState.courseId, courseTab = "overview")
                                 2 -> vm.navigate(AppRoute.CARDS, cardsTab = "review")
-                                else -> vm.navigate(AppRoute.COURSE, courseId = "pathology", courseTab = "overview")
+                                else -> vm.navigate(AppRoute.COURSE, courseId = sem2.firstOrNull()?.id ?: uiState.courseId, courseTab = "overview")
                             }
                         },
                         colors = ButtonDefaults.buttonColors(
@@ -432,12 +457,17 @@ fun HomeScreen(
                                     .testTag("toolbox_card_$idx")
                                     .clickable {
                                         when (idx) {
-                                            0 -> vm.navigate(AppRoute.LIBRARY, libTab = "notes")
-                                            1 -> vm.navigate(AppRoute.LIBRARY, libTab = "audio")
-                                            2 -> vm.navigate(AppRoute.CARDS, cardsTab = "import")
-                                            3 -> vm.navigate(AppRoute.PERFORMANCE)
-                                            4 -> vm.navigate(AppRoute.DICTIONARY)
-                                            5 -> vm.navigate(AppRoute.ACHIEVEMENTS)
+                                            0 -> vm.navigate(AppRoute.DRUGS, drugTab = "search")
+                                            1 -> {
+                                                vm.setHealthTab("explore")
+                                                vm.navigate(AppRoute.HEALTH_ED)
+                                            }
+                                            2 -> vm.navigate(AppRoute.QBANK)
+                                            3 -> vm.navigate(AppRoute.NOTES)
+                                            4 -> vm.navigate(AppRoute.LIBRARY, libTab = "notes")
+                                            5 -> vm.navigate(AppRoute.LIBRARY, libTab = "audio")
+                                            6 -> vm.navigate(AppRoute.CARDS, cardsTab = "import")
+                                            7 -> vm.navigate(AppRoute.PERFORMANCE)
                                         }
                                     },
                                 shape = RoundedCornerShape(10.dp),
@@ -496,30 +526,32 @@ fun HomeScreen(
             }
         }
 
-        // Recently Added Vault Files
+        // Recently Added Vault Files (scoped to selected academic level)
         item {
-            SectionHead(title = "Recently Added") {
+            SectionHead(title = "Recently Added (${shortLabelForLevel(activeLevel).substringBefore(" ·")})") {
                 SectionLinkButton("Library", "home_go_library_btn") {
                     vm.navigate(AppRoute.LIBRARY, libTab = "categories")
                 }
             }
         }
-        if (appState.files.isEmpty()) {
+        if (levelFiles.isEmpty()) {
             item {
                 EmptyStateBox(
-                    title = "No files uploaded yet",
+                    title = "No files for your year yet",
                     message = stringResource(R.string.empty_files_msg),
                     actionLabel = "+ Upload",
                     onAction = { vm.setShowUploadModal(true) }
                 )
             }
         } else {
-            items(appState.files.take(5), key = { it.id }) { file ->
+            items(levelFiles.take(5), key = { it.id }) { file ->
                 FileRowCard(
                     file = file,
                     courseName = vm.courseById(file.courseId).name,
                     onOpen = { vm.openFile(file) },
-                    onMore = { vm.setFileActionTarget(file) }
+                    onMore = { vm.setFileActionTarget(file) },
+                    isOffline = vm.isFileOffline(file),
+                    onToggleBookmark = { vm.toggleFileBookmark(file.id) }
                 )
             }
         }
