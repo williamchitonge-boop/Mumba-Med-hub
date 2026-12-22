@@ -1,0 +1,6 @@
+{
+  "name": "Mumba Med Hub",
+  "description": "Offline 3rd-year medical study hub with 2027 CBU-SOM courses, vault storage, flashcards with image occlusion and Anki import, 8-step clinical cases, medical dictionary, performance analytics, achievements, schedule, and CA/Exam calculator.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

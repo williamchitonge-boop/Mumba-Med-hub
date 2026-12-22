@@ -1,0 +1,20 @@
+<resources>
+    <string name="app_name">Mumba Med Hub</string>
+    <string name="cd_open_menu">Open menu</string>
+    <string name="cd_search">Search</string>
+    <string name="cd_history">Recent activity</string>
+    <string name="cd_upload">Upload material</string>
+    <string name="cd_toggle_theme">Toggle dark or light theme</string>
+    <string name="cd_close">Close</string>
+    <string name="cd_back">Back</string>
+    <string name="cd_more_options">More options</string>
+    <string name="cd_bookmark">Toggle bookmark</string>
+    <string name="cd_prev_slide">Previous slide</string>
+    <string name="cd_next_slide">Next slide</string>
+    <string name="cd_profile_avatar">Student profile</string>
+    <string name="cd_delete">Delete</string>
+    <string name="case_disclaimer">Fictional Educational Scenario — Not a real patient record</string>
+    <string name="empty_cases_home">No clinical cases added yet. Add fictional educational cases manually to work through all 8 clinical reasoning steps.</string>
+    <string name="empty_files_msg">Tap Upload to add PDFs, PowerPoints, audios, videos, or past papers.</string>
+    <string name="empty_cards_caught_up">No flashcards due right now. Create new cards or import an Anki-style TXT/CSV/TSV deck.</string>
+</resources>
