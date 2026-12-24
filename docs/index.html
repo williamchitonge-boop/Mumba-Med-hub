@@ -1368,11 +1368,11 @@
     (function () {
       /*
         SINGLE-SPOT APK DOWNLOAD LINK (Optional):
-        Paste your Google Drive share link (or direct link) between the quotes below
+        https://drive.google.com/file/d/1xbAKyKKdTmkf5PodBvR9esJsLcdb0Gb2/view?usp=drivesdk your Google Drive share link (or direct link) between the quotes below
         to update ALL 3 download buttons (Header "Get APK", Hero, and Download section) at once.
         Leave empty ("") to keep whatever href is already on each button.
       */
-      const APK_DOWNLOAD_URL = "";
+      const APK_DOWNLOAD_URL = "https://drive.google.com/file/d/1xbAKyKKdTmkf5PodBvR9esJsLcdb0Gb2/view?usp=drivesdk";
       if (APK_DOWNLOAD_URL.trim()) {
         const isExternal = /^https?:\/\//i.test(APK_DOWNLOAD_URL.trim());
         document.querySelectorAll('a[data-apk-link]').forEach(link => {
