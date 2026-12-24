@@ -231,16 +231,38 @@ fun DrugLibraryScreen(
                             item { SectionHead(title = "Drug Profiles (${drugHits.size})") }
                             items(drugHits, key = { "dr_${it.drug.id}" }) { hit ->
                                 val dr = hit.drug
-                                HubPanel(modifier = Modifier.clickable { vm.openDrugProfile(dr.id) }) {
+                                val drLocked = vm.cloud.isContentLocked(dr.accessTier)
+                                HubPanel(modifier = Modifier.clickable {
+                                    if (drLocked) vm.navigate(AppRoute.PRO_ACCESS)
+                                    else vm.openDrugProfile(dr.id)
+                                }) {
                                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
                                         Column(modifier = Modifier.weight(1f)) {
-                                            Text(dr.genericName, color = p.text, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                Text(dr.genericName, color = p.text, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                                                if (dr.id.startsWith("cloud_") || dr.reviewStatus.contains("Admin published", ignoreCase = true)) {
+                                                    HubPill("Cloud", PillTone.TEAL)
+                                                }
+                                                if (dr.accessTier == "premium") {
+                                                    HubPill("PRO", PillTone.AMBER)
+                                                }
+                                            }
                                             Text(dr.pharmacologicalClass, color = p.accent, fontSize = 12.sp)
                                         }
-                                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = p.textMuted)
+                                        Icon(
+                                            if (drLocked) Icons.Default.Lock else Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                            contentDescription = if (drLocked) "Locked Pro Drug" else null,
+                                            tint = if (drLocked) p.amber else p.textMuted
+                                        )
                                     }
                                     Spacer(Modifier.height(4.dp))
-                                    Text(dr.mechanismOfAction, color = p.textMuted, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    Text(
+                                        if (drLocked) "MEDHUB Pro drug profile — tap to unlock." else dr.mechanismOfAction,
+                                        color = p.textMuted,
+                                        fontSize = 12.sp,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
                             }
                         }
@@ -435,14 +457,30 @@ private fun DiseaseTopicView(topic: DiseaseTopic, drugState: DrugState, vm: Main
                 }
             }
             SectionHead(title = "Individual Drug Profiles")
-            topic.drugIds.mapNotNull { DrugLibraryData.drugById(it) }.forEach { dr ->
-                HubPanel(modifier = Modifier.clickable { vm.openDrugProfile(dr.id) }) {
+            val attachedDrugs = (
+                topic.drugIds.mapNotNull { DrugLibraryData.drugById(it) } +
+                    DrugLibraryData.allDrugs.filter { topic.id in it.relatedDiseaseIds }
+                ).distinctBy { it.id }
+            attachedDrugs.forEach { dr ->
+                val drLocked = vm.cloud.isContentLocked(dr.accessTier)
+                HubPanel(modifier = Modifier.clickable {
+                    if (drLocked) vm.navigate(AppRoute.PRO_ACCESS)
+                    else vm.openDrugProfile(dr.id)
+                }) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(dr.genericName, color = p.text, fontWeight = FontWeight.Bold, fontSize = 14.5.sp)
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(dr.genericName, color = p.text, fontWeight = FontWeight.Bold, fontSize = 14.5.sp)
+                                if (dr.id.startsWith("cloud_")) HubPill("Cloud", PillTone.TEAL)
+                                if (dr.accessTier == "premium") HubPill("PRO", PillTone.AMBER)
+                            }
                             Text(dr.pharmacologicalClass, color = p.accent, fontSize = 12.sp)
                         }
-                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = p.accent)
+                        Icon(
+                            if (drLocked) Icons.Default.Lock else Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = if (drLocked) "Locked Pro Drug" else null,
+                            tint = if (drLocked) p.amber else p.accent
+                        )
                     }
                 }
             }
@@ -519,6 +557,9 @@ private fun DrugProfileView(drug: DrugProfile, drugState: DrugState, vm: MainVie
             HubPanel(borderColor = p.accent.copy(alpha = 0.45f)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     HubPill("Drug Profile · Academic Only", PillTone.ACCENT)
+                    if (drug.id.startsWith("cloud_") || drug.reviewStatus.contains("Admin published", ignoreCase = true)) {
+                        HubPill("Cloud", PillTone.TEAL)
+                    }
                 }
                 Spacer(Modifier.height(6.dp))
                 Text(drug.genericName, color = p.text, fontSize = 21.sp, fontWeight = FontWeight.ExtraBold)

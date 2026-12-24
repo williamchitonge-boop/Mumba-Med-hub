@@ -39,10 +39,19 @@ import com.example.ui.theme.HubTheme
 fun ClinicalCasesScreen(
     appState: AppState,
     uiState: HubUiState,
+    cloudState: com.example.cloud.CloudUiState,
+    aiState: com.example.ai.AiUiState,
     vm: MainViewModel
 ) {
     val p = HubTheme.palette
-    val activeCase = uiState.activeCaseId?.let { id -> appState.cases.find { it.id == id } }
+    val activeLevel = appState.selectedAcademicLevel.ifBlank { LEVEL_YEAR_3 }
+    val yearCloudCases = remember(cloudState.officialCases, activeLevel) {
+        cloudState.officialCases.filter { it.academicLevel == "all" || it.academicLevel == activeLevel }
+    }
+    val allVisibleCases = remember(appState.cases, yearCloudCases) {
+        appState.cases + yearCloudCases
+    }
+    val activeCase = uiState.activeCaseId?.let { id -> allVisibleCases.find { it.id == id } }
 
     if (activeCase != null) {
         BackHandler { vm.closeActiveCase() }
@@ -157,7 +166,7 @@ fun ClinicalCasesScreen(
         return
     }
 
-    val filtered = appState.cases.filter { c ->
+    val filtered = allVisibleCases.filter { c ->
         (uiState.caseFilterSpec == "ALL" || c.specialty == uiState.caseFilterSpec) &&
             (uiState.caseFilterDiff == "ALL" || c.difficulty == uiState.caseFilterDiff) &&
             (uiState.caseFilterStat == "ALL" || c.status == uiState.caseFilterStat)
@@ -169,12 +178,20 @@ fun ClinicalCasesScreen(
     ) {
         item {
             SectionHead(title = "Clinical Cases") {
-                Button(
-                    onClick = { vm.setShowNewCaseModal(true) },
-                    colors = ButtonDefaults.buttonColors(containerColor = p.accentStrong, contentColor = Color.White),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                    modifier = Modifier.testTag("open_new_case_btn")
-                ) { Text("+ Add Case", fontSize = 12.5.sp) }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedButton(
+                        onClick = { vm.setShowAiCaseModal(true) },
+                        border = BorderStroke(1.dp, p.accent),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                        modifier = Modifier.testTag("open_ai_case_btn")
+                    ) { Text("+ AI Case", color = p.accent, fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+                    Button(
+                        onClick = { vm.setShowNewCaseModal(true) },
+                        colors = ButtonDefaults.buttonColors(containerColor = p.accentStrong, contentColor = Color.White),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier.testTag("open_new_case_btn")
+                    ) { Text("+ Add", fontSize = 12.sp) }
+                }
             }
             Row(
                 modifier = Modifier
@@ -209,9 +226,11 @@ fun ClinicalCasesScreen(
             item {
                 EmptyStateBox(
                     title = "No clinical cases yet",
-                    message = "Add your own fictional educational cases manually—each case includes all 8 structured reasoning steps.",
-                    actionLabel = "+ Add First Case",
-                    onAction = { vm.setShowNewCaseModal(true) }
+                    message = "Generate a fictional 8-step case tailored to your covered topics (and 3rd-year Drug Library drugs), or add one manually.",
+                    actionLabel = "+ Mumba AI Case",
+                    onAction = { vm.setShowAiCaseModal(true) },
+                    secondaryLabel = "+ Add Manual",
+                    onSecondary = { vm.setShowNewCaseModal(true) }
                 )
             }
         } else {
@@ -235,25 +254,46 @@ fun ClinicalCasesScreen(
                         HubPill(cs.specialty)
                         HubPill(cs.difficulty, PillTone.AMBER)
                         HubPill(cs.duration, PillTone.TEAL)
+                        if (cs.isCloud) HubPill("Cloud", PillTone.TEAL)
+                        if (cs.accessTier == "premium") HubPill("PRO", PillTone.AMBER)
                     }
                     Spacer(Modifier.height(10.dp))
+                    val caseLocked = cs.isCloud && vm.cloud.isContentLocked(cs.accessTier)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.End,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        TextButton(onClick = { vm.deleteCase(cs.id) }) {
-                            Text("Delete", color = p.rose)
+                        if (!cs.isCloud) {
+                            TextButton(onClick = { vm.deleteCase(cs.id) }) {
+                                Text("Delete", color = p.rose)
+                            }
+                            Spacer(Modifier.width(6.dp))
                         }
-                        Spacer(Modifier.width(6.dp))
                         Button(
-                            onClick = { vm.openCase(cs.id) },
-                            colors = ButtonDefaults.buttonColors(containerColor = p.accentStrong, contentColor = Color.White)
-                        ) { Text("Open Case") }
+                            onClick = {
+                                if (caseLocked) vm.navigate(AppRoute.PRO_ACCESS)
+                                else vm.openCase(cs.id)
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (caseLocked) p.amber else p.accentStrong,
+                                contentColor = if (caseLocked) Color(0xFF0B0B0F) else Color.White
+                            )
+                        ) { Text(if (caseLocked) "Unlock Pro" else "Open Case") }
                     }
                 }
             }
         }
+    }
+
+    if (uiState.showAiCaseModal) {
+        AiCaseGeneratorDialog(
+            appState = appState,
+            cloudState = cloudState,
+            aiState = aiState,
+            vm = vm,
+            onDismiss = { vm.setShowAiCaseModal(false) }
+        )
     }
 }
 
@@ -261,6 +301,8 @@ fun ClinicalCasesScreen(
 fun DictionaryScreen(
     appState: AppState,
     uiState: HubUiState,
+    cloudState: com.example.cloud.CloudUiState,
+    aiState: com.example.ai.AiUiState,
     vm: MainViewModel
 ) {
     val p = HubTheme.palette
@@ -373,12 +415,25 @@ fun DictionaryScreen(
                     }
                 }
             }
+            val activeLevel = appState.selectedAcademicLevel.ifBlank { LEVEL_YEAR_3 }
+            AiDictionaryLookupCard(
+                query = uiState.dictQuery,
+                activeLevel = activeLevel,
+                yearCourses = coursesForLevel(appState.courses, activeLevel),
+                cloudState = cloudState,
+                aiState = aiState,
+                vm = vm
+            )
         }
         if (list.isEmpty()) {
             item {
                 EmptyStateBox(
-                    title = "No matching terms",
-                    message = "Try a different letter, subject, or add a verified entry manually."
+                    title = "No matching offline terms",
+                    message = if (uiState.dictQuery.trim().length >= 2) {
+                        "Tap \"Ask Mumba AI to Define\" above to explain this term for your year and save it offline."
+                    } else {
+                        "Try a different letter, subject, or add a verified entry manually."
+                    }
                 )
             }
         } else {

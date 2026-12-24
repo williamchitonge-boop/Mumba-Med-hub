@@ -196,12 +196,17 @@ fun OfficialResourcesTabContent(
             items(filtered, key = { it.id }) { res ->
                 val localCopy = vm.findDownloadedOfficial(res.id)
                 val dlProg = cloudState.downloadProgress[res.id]
+                val isLocked = vm.cloud.isContentLocked(res.accessTier) && localCopy == null
                 OfficialResourceCard(
                     resource = res,
                     courseLabel = vm.courseById(res.courseId).code,
                     localCopy = localCopy,
                     downloadProgress = dlProg,
-                    onDownload = { vm.cloud.downloadOfficialResource(res) },
+                    isLocked = isLocked,
+                    onDownload = {
+                        if (isLocked) vm.navigate(AppRoute.PRO_ACCESS)
+                        else vm.cloud.downloadOfficialResource(res)
+                    },
                     onOpenOffline = { if (localCopy != null) vm.openFile(localCopy) },
                     onRemoveLocal = { if (localCopy != null) vm.deleteFile(localCopy) }
                 )
@@ -216,6 +221,7 @@ private fun OfficialResourceCard(
     courseLabel: String,
     localCopy: VaultFile?,
     downloadProgress: Float?,
+    isLocked: Boolean = false,
     onDownload: () -> Unit,
     onOpenOffline: () -> Unit,
     onRemoveLocal: () -> Unit
@@ -249,9 +255,11 @@ private fun OfficialResourceCard(
                 Spacer(Modifier.height(6.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     HubPill("v${resource.version}", PillTone.ACCENT)
+                    if (resource.accessTier == "premium") {
+                        HubPill("PRO", PillTone.AMBER)
+                    }
                     HubPill(fmtSize(resource.fileSize), PillTone.NEUTRAL)
                     HubPill("${resource.downloadCount} dl", PillTone.TEAL)
-                    HubPill("In-App", PillTone.NEUTRAL)
                     if (localCopy != null) {
                         HubPill(if (outdated) "Update Avail" else "Offline", if (outdated) PillTone.AMBER else PillTone.EMERALD)
                     }
@@ -291,12 +299,15 @@ private fun OfficialResourceCard(
                 } else {
                     Button(
                         onClick = onDownload,
-                        colors = ButtonDefaults.buttonColors(containerColor = p.accentStrong, contentColor = Color.White),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (isLocked) p.amber else p.accentStrong,
+                            contentColor = if (isLocked) Color(0xFF0B0B0F) else Color.White
+                        ),
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                     ) {
-                        Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Icon(if (isLocked) Icons.Default.Lock else Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text("Save In-App (Offline)", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        Text(if (isLocked) "Unlock with MEDHUB Pro" else "Save In-App (Offline)", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
@@ -365,6 +376,7 @@ fun OfficialDecksTabContent(
                     Spacer(Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         HubPill("${deck.cardCount} cards", PillTone.TEAL)
+                        if (deck.accessTier == "premium") HubPill("PRO", PillTone.AMBER)
                         HubPill("${deck.downloadCount} imports", PillTone.NEUTRAL)
                         if (localMatches.isNotEmpty()) {
                             HubPill(
@@ -374,6 +386,7 @@ fun OfficialDecksTabContent(
                         }
                     }
                     Spacer(Modifier.height(10.dp))
+                    val deckLocked = vm.cloud.isContentLocked(deck.accessTier) && localMatches.isEmpty()
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(
                             onClick = { vm.cloud.openDeckPreview(deck) },
@@ -381,12 +394,22 @@ fun OfficialDecksTabContent(
                             modifier = Modifier.weight(1f).heightIn(min = 48.dp)
                         ) { Text("Preview Cards", color = p.text, fontSize = 12.5.sp) }
                         Button(
-                            onClick = { vm.cloud.prepareDeckImportDiff(deck) },
-                            colors = ButtonDefaults.buttonColors(containerColor = p.accentStrong, contentColor = Color.White),
+                            onClick = {
+                                if (deckLocked) vm.navigate(AppRoute.PRO_ACCESS)
+                                else vm.cloud.prepareDeckImportDiff(deck)
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (deckLocked) p.amber else p.accentStrong,
+                                contentColor = if (deckLocked) Color(0xFF0B0B0F) else Color.White
+                            ),
                             modifier = Modifier.weight(1f).heightIn(min = 48.dp)
                         ) {
                             Text(
-                                if (localMatches.isEmpty()) "Import Deck" else "Check Updates",
+                                when {
+                                    deckLocked -> "Unlock Pro"
+                                    localMatches.isEmpty() -> "Import Deck"
+                                    else -> "Check Updates"
+                                },
                                 fontSize = 12.5.sp,
                                 fontWeight = FontWeight.Bold
                             )

@@ -21,6 +21,7 @@ data class CloudUiState(
     val storageSetupNotice: String? = null,
     val officialResources: List<OfficialResource> = emptyList(),
     val officialDecks: List<OfficialDeck> = emptyList(),
+    val officialDrugs: List<com.example.data.DrugProfile> = emptyList(),
     val personalCloudFiles: List<PersonalCloudFile> = emptyList(),
     val approvedCommunity: List<CommunitySubmission> = emptyList(),
     val mySubmissions: List<CommunitySubmission> = emptyList(),
@@ -34,7 +35,16 @@ data class CloudUiState(
     val deckDiff: DeckImportDiff? = null,
     val versionHistoryTarget: OfficialResource? = null,
     val versionHistory: List<OfficialResourceVersion> = emptyList(),
-    val versionHistoryLoading: Boolean = false
+    val versionHistoryLoading: Boolean = false,
+    val accessConfig: AccessConfig = AccessConfig(),
+    val myEntitlement: UserEntitlement? = null,
+    val myAccessRequests: List<AccessRequest> = emptyList(),
+    val aiCreditsUsedToday: Int = 0,
+    val officialCases: List<com.example.data.ClinicalCase> = emptyList(),
+    val adminAccessRequests: List<AccessRequest> = emptyList(),
+    val adminEntitlements: List<UserEntitlement> = emptyList(),
+    val deviceId: String = "",
+    val deviceName: String = ""
 )
 
 class CloudStateController(
@@ -56,8 +66,12 @@ class CloudStateController(
 ) {
     val authManager = AuthManager(appContext)
     val repo = CloudResourceRepository(appContext)
+    val accessRepo = AccessRepository(appContext)
 
-    private val _state = MutableStateFlow(CloudUiState())
+    private val deviceId: String = AccessManager.getOrCreateDeviceId(appContext)
+    private val deviceName: String = AccessManager.currentDeviceName()
+
+    private val _state = MutableStateFlow(CloudUiState(deviceId = deviceId, deviceName = deviceName))
     val state: StateFlow<CloudUiState> = _state.asStateFlow()
 
     private var streamJobs: List<Job> = emptyList()
@@ -104,7 +118,8 @@ class CloudStateController(
         cancelStreams()
         scope.launch {
             authManager.signOut()
-            _state.value = CloudUiState()
+            com.example.data.DrugLibraryData.setCloudDrugs(emptyList())
+            _state.value = CloudUiState(deviceId = deviceId, deviceName = deviceName)
             toast("Signed out of MEDHUB Cloud")
         }
     }
@@ -120,10 +135,15 @@ class CloudStateController(
                     emailVerified = fbUser.isEmailVerified,
                     adminAccess = admin
                 ),
-                cloudError = null
+                cloudError = null,
+                deviceId = deviceId,
+                deviceName = deviceName
             )
         }
         startStreams(admin)
+        scope.launch {
+            accessRepo.ensureAndRegisterDevice(deviceId, deviceName, _state.value.accessConfig.maxDevices)
+        }
     }
 
     private fun cancelStreams() {
@@ -143,6 +163,13 @@ class CloudStateController(
                 .collect { list -> _state.update { it.copy(officialDecks = list) } }
         }
         jobs += scope.launch {
+            repo.observeOfficialDrugs { err -> _state.update { it.copy(cloudError = err) } }
+                .collect { list ->
+                    com.example.data.DrugLibraryData.setCloudDrugs(list)
+                    _state.update { it.copy(officialDrugs = list) }
+                }
+        }
+        jobs += scope.launch {
             repo.observePersonalCloudFiles { err -> _state.update { it.copy(cloudError = err) } }
                 .collect { list -> _state.update { it.copy(personalCloudFiles = list) } }
         }
@@ -154,10 +181,38 @@ class CloudStateController(
             repo.observeMyCommunitySubmissions { err -> _state.update { it.copy(cloudError = err) } }
                 .collect { list -> _state.update { it.copy(mySubmissions = list) } }
         }
+        jobs += scope.launch {
+            accessRepo.observeAccessConfig { /* stay resilient with defaults */ }
+                .collect { cfg -> _state.update { it.copy(accessConfig = cfg) } }
+        }
+        jobs += scope.launch {
+            accessRepo.observeMyEntitlement { /* optional */ }
+                .collect { ent -> _state.update { it.copy(myEntitlement = ent) } }
+        }
+        jobs += scope.launch {
+            accessRepo.observeMyAccessRequests { /* optional */ }
+                .collect { list -> _state.update { it.copy(myAccessRequests = list) } }
+        }
+        jobs += scope.launch {
+            accessRepo.observeTodayAiUsage { /* optional */ }
+                .collect { used -> _state.update { it.copy(aiCreditsUsedToday = used) } }
+        }
+        jobs += scope.launch {
+            accessRepo.observeOfficialCases { err -> _state.update { it.copy(cloudError = err) } }
+                .collect { list -> _state.update { it.copy(officialCases = list) } }
+        }
         if (isAdmin) {
             jobs += scope.launch {
                 repo.observeAllCommunityForAdmin { err -> _state.update { it.copy(cloudError = err) } }
                     .collect { list -> _state.update { it.copy(adminCommunityQueue = list) } }
+            }
+            jobs += scope.launch {
+                accessRepo.adminObserveAllAccessRequests { err -> _state.update { it.copy(cloudError = err) } }
+                    .collect { list -> _state.update { it.copy(adminAccessRequests = list) } }
+            }
+            jobs += scope.launch {
+                accessRepo.adminObserveAllEntitlements { err -> _state.update { it.copy(cloudError = err) } }
+                    .collect { list -> _state.update { it.copy(adminEntitlements = list) } }
             }
         }
         streamJobs = jobs
@@ -364,6 +419,7 @@ class CloudStateController(
         topic: String,
         fileType: String,
         tagsRaw: String,
+        accessTier: String = "free",
         onComplete: () -> Unit = {}
     ) {
         if (uris.isEmpty() || _state.value.busy) return
@@ -388,7 +444,8 @@ class CloudStateController(
                     courseId = courseId,
                     topic = topic,
                     fileType = fileType,
-                    tags = tags
+                    tags = tags,
+                    accessTier = accessTier
                 ) { p ->
                     val overall = (idx.toFloat() + p) / uris.size.toFloat()
                     _state.update { it.copy(uploadProgress = overall.coerceIn(0f, 1f)) }
@@ -427,13 +484,14 @@ class CloudStateController(
         topic: String,
         fileType: String,
         tagsRaw: String,
+        accessTier: String = "free",
         onComplete: () -> Unit = {}
     ) {
         val tags = tagsRaw.split(",").map { it.trim() }.filter { it.isNotEmpty() }
         _state.update { it.copy(busy = true) }
         scope.launch {
             val res = repo.updateOfficialResourceMetadata(
-                resourceId, title, description, academicLevel, semester, courseId, topic, fileType, tags
+                resourceId, title, description, academicLevel, semester, courseId, topic, fileType, tags, accessTier
             )
             _state.update { it.copy(busy = false) }
             when (res) {
@@ -523,6 +581,7 @@ class CloudStateController(
         topic: String,
         tagsRaw: String,
         rawLines: String,
+        accessTier: String = "free",
         onComplete: () -> Unit = {}
     ) {
         val parsed = rawLines.lines()
@@ -542,13 +601,252 @@ class CloudStateController(
         val tags = tagsRaw.split(",").map { it.trim() }.filter { it.isNotEmpty() }
         _state.update { it.copy(busy = true) }
         scope.launch {
-            val res = repo.publishOfficialDeck(title, description, academicLevel, semester, courseId, topic, tags, parsed)
+            val res = repo.publishOfficialDeck(title, description, academicLevel, semester, courseId, topic, tags, parsed, accessTier)
             _state.update { it.copy(busy = false) }
             when (res) {
                 is CloudOpResult.Ok -> {
                     toast("Published official deck \"${title.trim()}\" (${parsed.size} cards)")
                     onComplete()
                 }
+                is CloudOpResult.Err -> toast(res.message)
+            }
+        }
+    }
+
+    fun adminPublishOfficialDrugs(drugs: List<com.example.data.DrugProfile>, onComplete: () -> Unit = {}) {
+        if (drugs.isEmpty() || _state.value.busy) return
+        _state.update { it.copy(busy = true) }
+        scope.launch {
+            val res = repo.publishOfficialDrugs(drugs)
+            _state.update { it.copy(busy = false) }
+            when (res) {
+                is CloudOpResult.Ok -> {
+                    toast("Published ${res.data} drug(s) to Cloud Drug Library!")
+                    onComplete()
+                }
+                is CloudOpResult.Err -> toast(res.message)
+            }
+        }
+    }
+
+    fun adminDeleteOfficialDrug(drug: com.example.data.DrugProfile) {
+        _state.update { it.copy(busy = true) }
+        scope.launch {
+            val res = repo.deleteOfficialDrug(drug.id)
+            _state.update { it.copy(busy = false) }
+            when (res) {
+                is CloudOpResult.Ok -> toast("Removed ${drug.genericName} from Cloud Drug Library")
+                is CloudOpResult.Err -> toast(res.message)
+            }
+        }
+    }
+
+    // ===== MONETIZATION, ENTITLEMENTS, CREDITS & DEVICES =====
+
+    fun isProUnlocked(): Boolean {
+        val s = _state.value
+        return AccessManager.isProUnlocked(
+            config = s.accessConfig,
+            entitlement = s.myEntitlement,
+            isAdmin = s.user?.adminAccess == true,
+            currentDeviceId = s.deviceId
+        )
+    }
+
+    fun isContentLocked(accessTier: String): Boolean {
+        val s = _state.value
+        return AccessManager.isContentLocked(
+            accessTier = accessTier,
+            config = s.accessConfig,
+            entitlement = s.myEntitlement,
+            isAdmin = s.user?.adminAccess == true,
+            currentDeviceId = s.deviceId
+        )
+    }
+
+    fun remainingAiCredits(): Int? {
+        val s = _state.value
+        return AccessManager.remainingAiCredits(
+            config = s.accessConfig,
+            entitlement = s.myEntitlement,
+            usedToday = s.aiCreditsUsedToday,
+            isAdmin = s.user?.adminAccess == true,
+            currentDeviceId = s.deviceId
+        )
+    }
+
+    fun statusBadgeLabel(): String {
+        val s = _state.value
+        return AccessManager.statusBadgeLabel(
+            config = s.accessConfig,
+            entitlement = s.myEntitlement,
+            usedToday = s.aiCreditsUsedToday,
+            isAdmin = s.user?.adminAccess == true,
+            currentDeviceId = s.deviceId
+        )
+    }
+
+    fun canUseAiNow(): Pair<Boolean, String?> {
+        val s = _state.value
+        if (s.user == null) return false to "Sign in with Google to use Mumba AI."
+        if (AccessManager.isDeviceCapBlocked(s.myEntitlement, s.accessConfig, s.deviceId, s.user.adminAccess)) {
+            return false to "This account is already active on ${s.accessConfig.maxDevices} devices. Remove an old device in MEDHUB Pro."
+        }
+        val rem = remainingAiCredits()
+        return if (rem == null || rem > 0) {
+            true to null
+        } else {
+            false to "You've used all ${s.accessConfig.dailyFreeAiCredits} free Mumba AI credits today. Upgrade in MEDHUB Pro for unlimited access or wait until tomorrow."
+        }
+    }
+
+    fun recordAiCreditUsage() {
+        val s = _state.value
+        if (s.user == null || isProUnlocked()) return
+        // Optimistic increment so rapid taps respect the limit immediately
+        _state.update { it.copy(aiCreditsUsedToday = it.aiCreditsUsedToday + 1) }
+        scope.launch {
+            val res = accessRepo.consumeAiCredit()
+            if (res is CloudOpResult.Ok) {
+                _state.update { it.copy(aiCreditsUsedToday = res.data) }
+            }
+        }
+    }
+
+    fun submitProAccessRequest(requestedDays: Int, paymentRef: String, note: String, onComplete: () -> Unit = {}) {
+        if (_state.value.busy) return
+        _state.update { it.copy(busy = true) }
+        scope.launch {
+            val res = accessRepo.submitAccessRequest(deviceId, deviceName, requestedDays, paymentRef, note)
+            _state.update { it.copy(busy = false) }
+            when (res) {
+                is CloudOpResult.Ok -> {
+                    toast("Access request sent! Admin will confirm and approve shortly.")
+                    onComplete()
+                }
+                is CloudOpResult.Err -> toast(res.message)
+            }
+        }
+    }
+
+    fun removeMyDeviceSlot(deviceIdToRemove: String) {
+        scope.launch {
+            val res = accessRepo.removeMyDevice(deviceIdToRemove)
+            when (res) {
+                is CloudOpResult.Ok -> toast("Device removed from your account")
+                is CloudOpResult.Err -> toast(res.message)
+            }
+        }
+    }
+
+    fun registerCurrentDeviceNow() {
+        scope.launch {
+            val res = accessRepo.ensureAndRegisterDevice(deviceId, deviceName, _state.value.accessConfig.maxDevices)
+            when (res) {
+                is CloudOpResult.Ok -> toast("This device registered")
+                is CloudOpResult.Err -> toast(res.message)
+            }
+        }
+    }
+
+    // ===== ADMIN PLANS & MONETIZATION ACTIONS =====
+
+    fun adminSaveAccessConfig(config: AccessConfig, successMsg: String = "Access settings saved") {
+        _state.update { it.copy(busy = true) }
+        scope.launch {
+            val res = accessRepo.adminUpdateAccessConfig(config)
+            _state.update { it.copy(busy = false) }
+            when (res) {
+                is CloudOpResult.Ok -> toast(successMsg)
+                is CloudOpResult.Err -> toast(res.message)
+            }
+        }
+    }
+
+    fun adminApproveAccessRequest(req: AccessRequest, days: Int) {
+        _state.update { it.copy(busy = true) }
+        scope.launch {
+            val res = accessRepo.adminApproveRequest(req, days)
+            _state.update { it.copy(busy = false) }
+            when (res) {
+                is CloudOpResult.Ok -> toast("Approved ${req.studentCode} for $days days!")
+                is CloudOpResult.Err -> toast(res.message)
+            }
+        }
+    }
+
+    fun adminRejectAccessRequest(req: AccessRequest, note: String = "") {
+        _state.update { it.copy(busy = true) }
+        scope.launch {
+            val res = accessRepo.adminRejectRequest(req, note)
+            _state.update { it.copy(busy = false) }
+            when (res) {
+                is CloudOpResult.Ok -> toast("Request rejected")
+                is CloudOpResult.Err -> toast(res.message)
+            }
+        }
+    }
+
+    fun adminExtendPro(ent: UserEntitlement, days: Int) {
+        _state.update { it.copy(busy = true) }
+        scope.launch {
+            val res = accessRepo.adminGrantPro(ent.uid, days, "MEDHUB Pro (${days}d)", ent.studentCode, ent.email, ent.displayName)
+            _state.update { it.copy(busy = false) }
+            when (res) {
+                is CloudOpResult.Ok -> toast("Extended ${ent.studentCode.ifBlank { ent.email }} by +$days days")
+                is CloudOpResult.Err -> toast(res.message)
+            }
+        }
+    }
+
+    fun adminRevokePro(ent: UserEntitlement) {
+        _state.update { it.copy(busy = true) }
+        scope.launch {
+            val res = accessRepo.adminRevokePro(ent.uid)
+            _state.update { it.copy(busy = false) }
+            when (res) {
+                is CloudOpResult.Ok -> toast("Revoked Pro for ${ent.studentCode.ifBlank { ent.email }}")
+                is CloudOpResult.Err -> toast(res.message)
+            }
+        }
+    }
+
+    fun adminResetUserDevices(ent: UserEntitlement) {
+        _state.update { it.copy(busy = true) }
+        scope.launch {
+            val res = accessRepo.adminResetDevices(ent.uid)
+            _state.update { it.copy(busy = false) }
+            when (res) {
+                is CloudOpResult.Ok -> toast("Reset device slots for ${ent.studentCode.ifBlank { ent.email }}")
+                is CloudOpResult.Err -> toast(res.message)
+            }
+        }
+    }
+
+    // ===== ADMIN CLOUD CLINICAL CASES =====
+
+    fun adminPublishOfficialCase(caseItem: com.example.data.ClinicalCase, onComplete: () -> Unit = {}) {
+        _state.update { it.copy(busy = true) }
+        scope.launch {
+            val res = accessRepo.adminPublishOfficialCase(caseItem)
+            _state.update { it.copy(busy = false) }
+            when (res) {
+                is CloudOpResult.Ok -> {
+                    toast("Published case \"${caseItem.title}\" to Clinical Case Library!")
+                    onComplete()
+                }
+                is CloudOpResult.Err -> toast(res.message)
+            }
+        }
+    }
+
+    fun adminDeleteOfficialCase(caseItem: com.example.data.ClinicalCase) {
+        _state.update { it.copy(busy = true) }
+        scope.launch {
+            val res = accessRepo.adminDeleteOfficialCase(caseItem.id)
+            _state.update { it.copy(busy = false) }
+            when (res) {
+                is CloudOpResult.Ok -> toast("Removed case \"${caseItem.title}\"")
                 is CloudOpResult.Err -> toast(res.message)
             }
         }

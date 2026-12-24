@@ -202,6 +202,7 @@ class CloudResourceRepository(private val context: Context) {
         topic: String,
         fileType: String,
         tags: List<String>,
+        accessTier: String = "free",
         onProgress: (Float) -> Unit
     ): CloudOpResult<String> {
         val uid = currentUid() ?: return CloudOpResult.Err("Sign in with Google as admin first.")
@@ -240,6 +241,7 @@ class CloudResourceRepository(private val context: Context) {
                 "downloadCount" to 0L,
                 "tags" to tags.map { it.trim() }.filter { it.isNotEmpty() }.take(20),
                 "sha256" to meta.sha256,
+                "accessTier" to (if (accessTier == "premium") "premium" else "free"),
                 "uploadedAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
@@ -261,7 +263,8 @@ class CloudResourceRepository(private val context: Context) {
         courseId: String,
         topic: String,
         fileType: String,
-        tags: List<String>
+        tags: List<String>,
+        accessTier: String = "free"
     ): CloudOpResult<Unit> {
         return try {
             val updates = mapOf(
@@ -273,6 +276,7 @@ class CloudResourceRepository(private val context: Context) {
                 "topic" to topic.trim().take(160),
                 "fileType" to normalizeOfficialType(fileType),
                 "tags" to tags.map { it.trim() }.filter { it.isNotEmpty() }.take(20),
+                "accessTier" to (if (accessTier == "premium") "premium" else "free"),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
             db.collection("officialResources").document(resourceId).update(updates).await()
@@ -645,7 +649,8 @@ class CloudResourceRepository(private val context: Context) {
         courseId: String,
         topic: String,
         tags: List<String>,
-        cards: List<Triple<String, String, String>> // front, back, extra
+        cards: List<Triple<String, String, String>>, // front, back, extra
+        accessTier: String = "free"
     ): CloudOpResult<String> {
         val uid = currentUid() ?: return CloudOpResult.Err("Admin sign-in required.")
         if (cards.isEmpty()) return CloudOpResult.Err("Add at least one card before publishing.")
@@ -658,6 +663,7 @@ class CloudResourceRepository(private val context: Context) {
                 "academicLevel" to academicLevel,
                 "semester" to semester,
                 "courseId" to courseId,
+                "accessTier" to (if (accessTier == "premium") "premium" else "free"),
                 "topic" to topic.trim().take(160),
                 "version" to 1,
                 "cardCount" to cards.size,
@@ -917,6 +923,84 @@ class CloudResourceRepository(private val context: Context) {
         } catch (_: Exception) {
             null
         }
+
+    // ===== OFFICIAL CLOUD DRUG LIBRARY =====
+
+    fun observeOfficialDrugs(onError: (String) -> Unit): Flow<List<com.example.data.DrugProfile>> = callbackFlow {
+        if (currentUid() == null) {
+            trySend(emptyList())
+            awaitClose { }
+            return@callbackFlow
+        }
+        val reg = db.collection("officialDrugs")
+            .orderBy("updatedAt", Query.Direction.DESCENDING)
+            .addSnapshotListener { snap, err ->
+                if (err != null) {
+                    onError(FirestoreErrorHandler.handleFirestoreError(err, OperationType.LIST, "officialDrugs"))
+                    return@addSnapshotListener
+                }
+                val list = snap?.documents?.mapNotNull { it.toDrugProfile() } ?: emptyList()
+                trySend(list)
+            }
+        awaitClose { reg.remove() }
+    }
+
+    suspend fun publishOfficialDrugs(drugs: List<com.example.data.DrugProfile>): CloudOpResult<Int> {
+        val uid = currentUid() ?: return CloudOpResult.Err("Sign in with an admin Google account first.")
+        if (drugs.isEmpty()) return CloudOpResult.Err("No drugs selected to publish.")
+        val pubName = currentDisplayName()
+        return try {
+            var count = 0
+            for (d in drugs) {
+                val safeId = d.id.ifBlank {
+                    "cloud_" + d.genericName.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_').take(40)
+                }
+                val data = hashMapOf<String, Any>(
+                    "genericName" to d.genericName.trim().take(160),
+                    "pharmacologicalClass" to d.pharmacologicalClass.trim().take(200),
+                    "classification" to d.classification.trim().take(240),
+                    "subclass" to d.subclass.trim().take(200),
+                    "molecularTargets" to d.molecularTargets.trim().take(500),
+                    "mechanismOfAction" to d.mechanismOfAction.trim().take(2000),
+                    "pharmacodynamics" to d.pharmacodynamics.trim().take(2000),
+                    "pharmacokinetics" to d.pharmacokinetics.trim().take(2000),
+                    "educationalIndications" to d.educationalIndications.trim().take(2000),
+                    "adverseEffectConcepts" to d.adverseEffectConcepts.trim().take(2000),
+                    "contraindicationsPrecautions" to d.contraindicationsPrecautions.trim().take(2000),
+                    "drugInteractionConcepts" to d.drugInteractionConcepts.trim().take(2000),
+                    "monitoringPrinciples" to d.monitoringPrinciples.trim().take(2000),
+                    "pharmacologicalComparisons" to d.pharmacologicalComparisons.trim().take(1500),
+                    "terminology" to d.terminology.take(20),
+                    "relatedClasses" to d.relatedClasses.take(20),
+                    "relatedDiseaseIds" to d.relatedDiseaseIds.take(20),
+                    "relatedPrincipleIds" to d.relatedPrincipleIds.take(20),
+                    "searchTerms" to d.searchTerms.take(25),
+                    "mechanismSteps" to d.mechanismSteps.take(12).map { mapOf("title" to it.title.take(120), "detail" to it.detail.take(400)) },
+                    "subject" to d.subject.trim().take(100).ifBlank { "Therapeutics" },
+                    "reviewStatus" to d.reviewStatus.trim().take(240).ifBlank { "AI-drafted · Admin published — verify with official guidelines" },
+                    "accessTier" to (if (d.accessTier == "premium") "premium" else "free"),
+                    "publishedByUid" to uid,
+                    "publishedByName" to pubName.take(120),
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                db.collection("officialDrugs").document(safeId).set(data).await()
+                count++
+            }
+            CloudOpResult.Ok(count)
+        } catch (e: Exception) {
+            CloudOpResult.Err(FirestoreErrorHandler.handleFirestoreError(e, OperationType.WRITE, "officialDrugs"))
+        }
+    }
+
+    suspend fun deleteOfficialDrug(drugId: String): CloudOpResult<Unit> {
+        return try {
+            db.collection("officialDrugs").document(drugId).delete().await()
+            CloudOpResult.Ok(Unit)
+        } catch (e: Exception) {
+            CloudOpResult.Err(FirestoreErrorHandler.handleFirestoreError(e, OperationType.DELETE, "officialDrugs/$drugId"))
+        }
+    }
 
     companion object {
         const val BOOTSTRAP_ADMIN_EMAIL = "williamchitonge@gmail.com"

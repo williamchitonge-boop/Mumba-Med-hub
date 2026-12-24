@@ -49,6 +49,8 @@ import kotlin.math.roundToInt
 fun FlashcardsScreen(
     appState: AppState,
     uiState: HubUiState,
+    cloudState: com.example.cloud.CloudUiState,
+    aiState: com.example.ai.AiUiState,
     vm: MainViewModel,
     onPickOcclusionImage: () -> Unit,
     onPickDeckFile: () -> Unit,
@@ -363,6 +365,15 @@ fun FlashcardsScreen(
                     }
                 }
             }
+        }
+        "ai" -> {
+            AiFlashcardGeneratorTab(
+                appState = appState,
+                cloudState = cloudState,
+                aiState = aiState,
+                initialCourseId = uiState.courseId,
+                vm = vm
+            )
         }
         "create" -> {
             var courseId by remember { mutableStateOf(uiState.courseId) }

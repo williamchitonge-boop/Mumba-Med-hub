@@ -89,6 +89,9 @@ data class HubUiState(
     val cloudSearchQuery: String = "",
     val communitySubmitTarget: VaultFile? = null,
     val adminTab: String = "upload", // upload | manage | decks | community
+    // AI generator dialog toggles
+    val showAiCaseModal: Boolean = false,
+    val showAiMcqModal: Boolean = false,
     // Cold-start load guard so onboarding never flashes on returning users
     val isStateLoaded: Boolean = false
 )
@@ -142,6 +145,55 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     val cloudState: StateFlow<com.example.cloud.CloudUiState>
         get() = cloud.state
+
+    val ai: com.example.ai.MedHubAiController by lazy {
+        com.example.ai.MedHubAiController(
+            scope = viewModelScope,
+            isSignedIn = { cloudState.value.user != null },
+            canUseAiNow = { cloud.canUseAiNow() },
+            onConsumeAiCredit = { cloud.recordAiCreditUsage() },
+            toast = { toast(it) },
+            onSaveFlashcards = { courseId, cards, deckLabel ->
+                mutateState("AI generated ${cards.size} flashcards") { st ->
+                    val nextDecks = if (deckLabel.isNotBlank() && st.customDecks.none { it.name.equals(deckLabel, ignoreCase = true) }) {
+                        st.customDecks + CustomDeck("aidk_${System.currentTimeMillis()}", deckLabel)
+                    } else st.customDecks
+                    st.copy(cards = st.cards + cards, customDecks = nextDecks)
+                }
+                toast("Saved ${cards.size} AI flashcards to ${courseById(courseId).code}!")
+            },
+            onSaveDictTerm = { term ->
+                mutateState("Saved AI dictionary term: ${term.term}") { st ->
+                    if (st.dictionary.any { it.term.equals(term.term, ignoreCase = true) }) st
+                    else st.copy(dictionary = st.dictionary + term)
+                }
+                toast("Saved \"${term.term}\" to offline dictionary")
+            },
+            onSaveClinicalCase = { newCase, openNow ->
+                mutateState("AI generated clinical case: ${newCase.title}") { st ->
+                    st.copy(cases = listOf(newCase) + st.cases)
+                }
+                _uiState.update {
+                    it.copy(
+                        showAiCaseModal = false,
+                        activeCaseId = if (openNow) newCase.id else it.activeCaseId,
+                        activeCaseStep = if (openNow) 0 else it.activeCaseStep
+                    )
+                }
+                toast("Clinical case ready!")
+            },
+            onSaveMcqs = { courseId, questions ->
+                mutateState("Mumba AI generated ${questions.size} MCQs") { st ->
+                    st.copy(qbank = questions + st.qbank)
+                }
+                _uiState.update { it.copy(showAiMcqModal = false) }
+                toast("Saved ${questions.size} MCQ(s) to ${courseById(courseId).code} Question Bank!")
+            }
+        )
+    }
+
+    val aiState: StateFlow<com.example.ai.AiUiState>
+        get() = ai.state
 
     init {
         viewModelScope.launch {
@@ -1116,6 +1168,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         toast("Clinical case completed!")
     }
 
+    fun setShowAiCaseModal(show: Boolean) = _uiState.update { it.copy(showAiCaseModal = show) }
+
     fun addCase(newCase: ClinicalCase) {
         mutateState("Added clinical case: ${newCase.title}") { st ->
             st.copy(cases = listOf(newCase) + st.cases)
@@ -1210,6 +1264,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setShowAddQBankDialog(show: Boolean) = _uiState.update { it.copy(showAddQBankDialog = show) }
+    fun setShowAiMcqModal(show: Boolean) = _uiState.update { it.copy(showAiMcqModal = show) }
 
     fun addQBankQuestion(courseId: String, topic: String, stem: String, options: List<String>, correctIdx: Int, explanation: String) {
         val cleanStem = stem.trim()

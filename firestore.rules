@@ -32,6 +32,10 @@ service cloud.firestore {
       return val is timestamp && val <= request.time;
     }
 
+    function isValidAccessTier(data) {
+      return !('accessTier' in data) || data.accessTier in ['free', 'premium'];
+    }
+
     function isValidOfficialResource(data) {
       return data.keys().hasAll([
           'title', 'academicLevel', 'semester', 'courseId',
@@ -43,8 +47,9 @@ service cloud.firestore {
           'topic', 'fileType', 'mimeType', 'fileName', 'fileSize',
           'storagePath', 'downloadUrl', 'storageMode', 'chunkCount',
           'uploadedByUid', 'uploadedByName',
-          'version', 'downloadCount', 'tags', 'sha256', 'uploadedAt', 'updatedAt'
+          'version', 'downloadCount', 'tags', 'sha256', 'accessTier', 'uploadedAt', 'updatedAt'
         ])
+        && isValidAccessTier(data)
         && isNonEmptyString(data.title, 200)
         && isOptionalString(data, 'description', 2000)
         && (data.academicLevel == 'y2_med' || data.academicLevel == 'y3_med' || data.academicLevel == 'all')
@@ -94,8 +99,9 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'title', 'description', 'academicLevel', 'semester', 'courseId',
           'topic', 'version', 'cardCount', 'tags', 'publishedByUid',
-          'publishedByName', 'downloadCount', 'createdAt', 'updatedAt'
+          'publishedByName', 'downloadCount', 'accessTier', 'createdAt', 'updatedAt'
         ])
+        && isValidAccessTier(data)
         && isNonEmptyString(data.title, 200)
         && isOptionalString(data, 'description', 2000)
         && (data.academicLevel == 'y2_med' || data.academicLevel == 'y3_med' || data.academicLevel == 'all')
@@ -197,6 +203,148 @@ service cloud.firestore {
         && (!('reviewedAt' in data) || data.reviewedAt == null || isValidTimestamp(data.reviewedAt));
     }
 
+    function isValidOfficialDrug(data) {
+      return data.keys().hasAll([
+          'genericName', 'pharmacologicalClass', 'mechanismOfAction',
+          'publishedByUid', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'genericName', 'pharmacologicalClass', 'classification', 'subclass',
+          'molecularTargets', 'mechanismOfAction', 'pharmacodynamics', 'pharmacokinetics',
+          'educationalIndications', 'adverseEffectConcepts', 'contraindicationsPrecautions',
+          'drugInteractionConcepts', 'monitoringPrinciples', 'pharmacologicalComparisons',
+          'terminology', 'relatedClasses', 'relatedDiseaseIds', 'relatedPrincipleIds',
+          'searchTerms', 'mechanismSteps', 'subject', 'reviewStatus',
+          'accessTier', 'publishedByUid', 'publishedByName', 'createdAt', 'updatedAt'
+        ])
+        && isValidAccessTier(data)
+        && isNonEmptyString(data.genericName, 160)
+        && isNonEmptyString(data.pharmacologicalClass, 200)
+        && isNonEmptyString(data.mechanismOfAction, 2000)
+        && isOptionalString(data, 'classification', 240)
+        && isOptionalString(data, 'subclass', 200)
+        && isOptionalString(data, 'molecularTargets', 500)
+        && isOptionalString(data, 'pharmacodynamics', 2000)
+        && isOptionalString(data, 'pharmacokinetics', 2000)
+        && isOptionalString(data, 'educationalIndications', 2000)
+        && isOptionalString(data, 'adverseEffectConcepts', 2000)
+        && isOptionalString(data, 'contraindicationsPrecautions', 2000)
+        && isOptionalString(data, 'drugInteractionConcepts', 2000)
+        && isOptionalString(data, 'monitoringPrinciples', 2000)
+        && isOptionalString(data, 'pharmacologicalComparisons', 1500)
+        && isOptionalString(data, 'subject', 100)
+        && isOptionalString(data, 'reviewStatus', 240)
+        && isNonEmptyString(data.publishedByUid, 128)
+        && isOptionalString(data, 'publishedByName', 120)
+        && (!('terminology' in data) || (data.terminology is list && data.terminology.size() <= 20))
+        && (!('relatedClasses' in data) || (data.relatedClasses is list && data.relatedClasses.size() <= 20))
+        && (!('relatedDiseaseIds' in data) || (data.relatedDiseaseIds is list && data.relatedDiseaseIds.size() <= 20))
+        && (!('relatedPrincipleIds' in data) || (data.relatedPrincipleIds is list && data.relatedPrincipleIds.size() <= 20))
+        && (!('searchTerms' in data) || (data.searchTerms is list && data.searchTerms.size() <= 25))
+        && (!('mechanismSteps' in data) || (data.mechanismSteps is list && data.mechanismSteps.size() <= 12))
+        && (!('createdAt' in data) || isValidTimestamp(data.createdAt))
+        && isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidOfficialCase(data) {
+      return data.keys().hasAll([
+          'title', 'specialty', 'difficulty', 'academicLevel',
+          'presentation', 'publishedByUid', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'title', 'specialty', 'difficulty', 'duration', 'academicLevel',
+          'presentation', 'history', 'exam', 'investigations', 'reasoning',
+          'differential', 'pathophysiology', 'explanation', 'accessTier',
+          'publishedByUid', 'publishedByName', 'createdAt', 'updatedAt'
+        ])
+        && isValidAccessTier(data)
+        && isNonEmptyString(data.title, 200)
+        && isNonEmptyString(data.specialty, 80)
+        && (data.difficulty in ['Beginner', 'Intermediate', 'Advanced'])
+        && (data.academicLevel in ['y2_med', 'y3_med', 'all'])
+        && isOptionalString(data, 'duration', 40)
+        && isNonEmptyString(data.presentation, 4000)
+        && isOptionalString(data, 'history', 4000)
+        && isOptionalString(data, 'exam', 4000)
+        && isOptionalString(data, 'investigations', 4000)
+        && isOptionalString(data, 'reasoning', 6000)
+        && isOptionalString(data, 'differential', 4000)
+        && isOptionalString(data, 'pathophysiology', 5000)
+        && isOptionalString(data, 'explanation', 5000)
+        && isNonEmptyString(data.publishedByUid, 128)
+        && isOptionalString(data, 'publishedByName', 120)
+        && (!('createdAt' in data) || isValidTimestamp(data.createdAt))
+        && isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidAccessConfig(data) {
+      return data.keys().hasOnly([
+          'accessMode', 'promoActive', 'promoEndsAtMillis', 'promoLabel',
+          'dailyFreeAiCredits', 'maxDevices', 'updatedByUid', 'updatedAt'
+        ])
+        && data.accessMode in ['free', 'monetized']
+        && data.promoActive is bool
+        && data.promoEndsAtMillis is int && data.promoEndsAtMillis >= 0
+        && isOptionalString(data, 'promoLabel', 160)
+        && data.dailyFreeAiCredits is int && data.dailyFreeAiCredits >= 1 && data.dailyFreeAiCredits <= 500
+        && data.maxDevices is int && data.maxDevices >= 1 && data.maxDevices <= 5
+        && isOptionalString(data, 'updatedByUid', 128)
+        && (!('updatedAt' in data) || isValidTimestamp(data.updatedAt));
+    }
+
+    function isValidEntitlementOwnerCreate(data, uid) {
+      return data.keys().hasOnly([
+          'uid', 'email', 'displayName', 'studentCode',
+          'isPremium', 'expiresAtMillis', 'planLabel',
+          'approvedDeviceIds', 'deviceNames', 'updatedAt'
+        ])
+        && data.uid == uid
+        && data.isPremium == false
+        && data.expiresAtMillis == 0
+        && isOptionalString(data, 'email', 200)
+        && isOptionalString(data, 'displayName', 120)
+        && isOptionalString(data, 'studentCode', 24)
+        && isOptionalString(data, 'planLabel', 80)
+        && data.approvedDeviceIds is list && data.approvedDeviceIds.size() <= 2
+        && (!('deviceNames' in data) || data.deviceNames is map)
+        && isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidEntitlementOwnerUpdate(data, uid) {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'approvedDeviceIds', 'deviceNames', 'studentCode', 'email', 'displayName', 'updatedAt'
+        ])
+        && data.uid == uid
+        && data.isPremium == resource.data.isPremium
+        && data.expiresAtMillis == resource.data.expiresAtMillis
+        && data.approvedDeviceIds is list && data.approvedDeviceIds.size() <= 2
+        && (!('deviceNames' in data) || data.deviceNames is map)
+        && isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidAccessRequestCreate(data) {
+      return data.keys().hasAll([
+          'uid', 'studentCode', 'requestedDays', 'status', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'email', 'displayName', 'studentCode',
+          'deviceId', 'deviceName', 'requestedDays',
+          'paymentReference', 'note', 'status',
+          'adminNote', 'reviewedByUid', 'createdAt', 'reviewedAt'
+        ])
+        && data.uid == request.auth.uid
+        && data.status == 'pending'
+        && data.requestedDays in [30, 90, 180]
+        && isNonEmptyString(data.studentCode, 24)
+        && isOptionalString(data, 'email', 200)
+        && isOptionalString(data, 'displayName', 120)
+        && isOptionalString(data, 'deviceId', 120)
+        && isOptionalString(data, 'deviceName', 120)
+        && isOptionalString(data, 'paymentReference', 160)
+        && isOptionalString(data, 'note', 500)
+        && isValidTimestamp(data.createdAt);
+    }
+
     // Admin registry
     match /admins/{uid} {
       allow read: if isOwner(uid) || isAdmin();
@@ -282,6 +430,63 @@ service cloud.firestore {
         allow create: if isSignedIn() && isValidChunk(request.resource.data) && request.resource.data.ownerUid == request.auth.uid;
         allow delete: if isAdmin() || (isSignedIn() && resource.data.ownerUid == request.auth.uid);
       }
+    }
+
+    // Official Cloud Drug Library (Admin managed, AI-assisted drafting & manual entry)
+    match /officialDrugs/{drugId} {
+      allow read: if isSignedIn();
+      allow create, update: if isAdmin() && isValidOfficialDrug(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    // Official Cloud Clinical Cases (Admin managed, filtered by year & accessTier)
+    match /officialCases/{caseId} {
+      allow read: if isSignedIn();
+      allow create, update: if isAdmin() && isValidOfficialCase(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    // Global Monetization & Creative Access Control (Admin-only write)
+    match /appConfig/{docId} {
+      allow read: if isSignedIn();
+      allow create, update: if isAdmin() && isValidAccessConfig(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    // Per-user Entitlements & 2-Device Limit (Only admin can grant/revoke premium)
+    match /entitlements/{uid} {
+      allow read: if isOwner(uid) || isAdmin();
+      allow create: if isAdmin() || (isOwner(uid) && isValidEntitlementOwnerCreate(request.resource.data, uid));
+      allow update: if isAdmin() || (isOwner(uid) && isValidEntitlementOwnerUpdate(request.resource.data, uid));
+      allow delete: if isAdmin();
+    }
+
+    // Manual Pro Access Approval Requests
+    match /accessRequests/{reqId} {
+      allow read: if isAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid);
+      allow create: if isSignedIn() && isValidAccessRequestCreate(request.resource.data);
+      allow update: if isAdmin();
+      allow delete: if isAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid && resource.data.status == 'pending');
+    }
+
+    // Daily AI Credit Usage ({uid}_{YYYY-MM-DD})
+    match /aiUsage/{usageId} {
+      allow get: if isAdmin() || (isSignedIn() && usageId.matches('^' + request.auth.uid + '_[0-9]{4}-[0-9]{2}-[0-9]{2}$'));
+      allow list: if isAdmin();
+      allow create: if isSignedIn()
+        && request.resource.data.keys().hasOnly(['uid', 'dateIso', 'used', 'updatedAt'])
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.used == 1
+        && usageId == request.auth.uid + '_' + request.resource.data.dateIso
+        && isValidTimestamp(request.resource.data.updatedAt);
+      allow update: if isSignedIn()
+        && resource.data.uid == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['used', 'updatedAt'])
+        && request.resource.data.used is int
+        && resource.data.used is int
+        && request.resource.data.used == resource.data.used + 1
+        && isValidTimestamp(request.resource.data.updatedAt);
+      allow delete: if isAdmin();
     }
 
     // Default deny

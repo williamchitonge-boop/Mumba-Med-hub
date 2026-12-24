@@ -198,7 +198,10 @@ data class ClinicalCase(
     val reasoning: String = "",
     val differential: String = "",
     val pathophysiology: String = "",
-    val explanation: String = ""
+    val explanation: String = "",
+    val accessTier: String = "free",
+    val academicLevel: String = "all",
+    val isCloud: Boolean = false
 )
 
 @Serializable
@@ -304,7 +307,8 @@ data class AppState(
 enum class AppRoute {
     HOME, LIBRARY, COURSE, CARDS, CALENDAR, CALC,
     ACHIEVEMENTS, DICTIONARY, PERFORMANCE, CASES, SETTINGS,
-    DRUGS, NOTES, QBANK, VIEWER, HEALTH_ED, ADMIN_UPLOAD
+    DRUGS, NOTES, QBANK, VIEWER, HEALTH_ED, ADMIN_UPLOAD, AI_TUTOR,
+    PRO_ACCESS, EXAM_PREP
 }
 
 enum class DrawerPage { ROOT, COURSES, LIBRARY, CARDS }

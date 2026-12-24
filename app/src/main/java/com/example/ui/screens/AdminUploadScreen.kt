@@ -8,6 +8,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -25,6 +26,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.ai.AiTaskState
+import com.example.ai.AiUiState
 import com.example.cloud.*
 import com.example.data.*
 import com.example.ui.HubUiState
@@ -37,6 +40,7 @@ fun AdminUploadScreen(
     appState: AppState,
     uiState: HubUiState,
     cloudState: CloudUiState,
+    aiState: AiUiState,
     vm: MainViewModel
 ) {
     val p = HubTheme.palette
@@ -72,20 +76,32 @@ fun AdminUploadScreen(
 
     val activeTab = uiState.adminTab
     Column(modifier = Modifier.fillMaxSize()) {
-        // Sub-tabs row
-        Row(
+        // Scrollable sub-tabs row (7 tabs)
+        LazyRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(p.bgElev)
                 .padding(horizontal = 8.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            listOf("upload" to "Upload", "manage" to "Manage", "decks" to "Decks", "community" to "Review").forEach { (id, lbl) ->
+            val tabs = listOf(
+                "upload" to "Upload",
+                "manage" to "Manage",
+                "decks" to "Decks",
+                "drugs" to "Drugs",
+                "cases" to "Cases",
+                "plans" to "Plans",
+                "community" to "Review"
+            )
+            items(tabs, key = { it.first }) { (id, lbl) ->
                 val active = activeTab == id
-                val pendingBadge = if (id == "community") cloudState.adminCommunityQueue.count { it.status == "pending" } else 0
+                val pendingBadge = when (id) {
+                    "community" -> cloudState.adminCommunityQueue.count { it.status == "pending" }
+                    "plans" -> cloudState.adminAccessRequests.count { it.status == "pending" }
+                    else -> 0
+                }
                 Surface(
                     modifier = Modifier
-                        .weight(1f)
                         .heightIn(min = 48.dp)
                         .clickable { vm.setAdminTab(id) }
                         .testTag("admin_tab_$id"),
@@ -93,13 +109,14 @@ fun AdminUploadScreen(
                     color = if (active) p.accentSoft else p.card,
                     border = BorderStroke(1.dp, if (active) p.accent else p.border)
                 ) {
-                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 6.dp)) {
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 14.dp)) {
                         Text(
                             text = if (pendingBadge > 0) "$lbl ($pendingBadge)" else lbl,
                             color = if (active) p.accent else p.textMuted,
-                            fontSize = 12.sp,
+                            fontSize = 11.5.sp,
                             fontWeight = FontWeight.Bold,
-                            maxLines = 1
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -111,6 +128,13 @@ fun AdminUploadScreen(
             "upload" -> AdminUploadTab(appState, cloudState, vm)
             "manage" -> AdminManageTab(appState, cloudState, vm)
             "decks" -> AdminPublishDeckTab(appState, cloudState, vm)
+            "drugs" -> AdminDrugsTab(cloudState, aiState, vm)
+            "cases" -> LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp)) {
+                item { AdminCasesTab(cloudState, aiState, vm) }
+            }
+            "plans" -> LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp)) {
+                item { AdminPlansTab(cloudState, vm) }
+            }
             else -> AdminCommunityQueueTab(cloudState, vm)
         }
     }
@@ -128,6 +152,7 @@ private fun AdminUploadTab(appState: AppState, cloudState: CloudUiState, vm: Mai
     var topic by remember { mutableStateOf("") }
     var description by remember { mutableStateOf("") }
     var tags by remember { mutableStateOf("") }
+    var accessTier by remember { mutableStateOf("free") }
     var pickedUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
 
     val multiPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
@@ -188,6 +213,8 @@ private fun AdminUploadTab(appState: AppState, cloudState: CloudUiState, vm: Mai
                 OutlinedTextField(value = description, onValueChange = { description = it }, label = { Text("Description") }, minLines = 2, modifier = Modifier.fillMaxWidth())
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(value = tags, onValueChange = { tags = it }, label = { Text("Tags (comma-separated)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                Spacer(Modifier.height(10.dp))
+                AccessTierToggleRow(accessTier = accessTier, onSelect = { accessTier = it })
                 Spacer(Modifier.height(12.dp))
 
                 OutlinedButton(
@@ -234,13 +261,15 @@ private fun AdminUploadTab(appState: AppState, cloudState: CloudUiState, vm: Mai
                             courseId = courseId,
                             topic = topic,
                             fileType = fileType,
-                            tagsRaw = tags
+                            tagsRaw = tags,
+                            accessTier = accessTier
                         ) {
                             pickedUris = emptyList()
                             title = ""
                             topic = ""
                             description = ""
                             tags = ""
+                            accessTier = "free"
                         }
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = p.accentStrong, contentColor = Color.White),
@@ -314,6 +343,7 @@ private fun AdminManageTab(appState: AppState, cloudState: CloudUiState, vm: Mai
         var eTopic by remember(et) { mutableStateOf(et.topic) }
         var eDesc by remember(et) { mutableStateOf(et.description) }
         var eTags by remember(et) { mutableStateOf(et.tags.joinToString(", ")) }
+        var eTier by remember(et) { mutableStateOf(et.accessTier.ifBlank { "free" }) }
         AlertDialog(
             onDismissRequest = { editTarget = null },
             containerColor = p.bgElev,
@@ -324,13 +354,14 @@ private fun AdminManageTab(appState: AppState, cloudState: CloudUiState, vm: Mai
                     OutlinedTextField(value = eTopic, onValueChange = { eTopic = it }, label = { Text("Topic") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(value = eDesc, onValueChange = { eDesc = it }, label = { Text("Description") }, minLines = 2, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(value = eTags, onValueChange = { eTags = it }, label = { Text("Tags (comma-separated)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    AccessTierToggleRow(accessTier = eTier, onSelect = { eTier = it })
                 }
             },
             dismissButton = { TextButton(onClick = { editTarget = null }) { Text("Cancel", color = p.textMuted) } },
             confirmButton = {
                 Button(
                     onClick = {
-                        vm.cloud.adminUpdateOfficialMetadata(et.id, eTitle, eDesc, et.academicLevel, et.semester, et.courseId, eTopic, et.fileType, eTags) {
+                        vm.cloud.adminUpdateOfficialMetadata(et.id, eTitle, eDesc, et.academicLevel, et.semester, et.courseId, eTopic, et.fileType, eTags, eTier) {
                             editTarget = null
                         }
                     },
@@ -397,6 +428,7 @@ private fun AdminPublishDeckTab(appState: AppState, cloudState: CloudUiState, vm
     var courseId by remember { mutableStateOf(appState.courses.firstOrNull()?.id ?: "anatomy") }
     var topic by remember { mutableStateOf("") }
     var tags by remember { mutableStateOf("") }
+    var accessTier by remember { mutableStateOf("free") }
     var rawCards by remember { mutableStateOf("") }
 
     LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 8.dp, bottom = 32.dp)) {
@@ -436,6 +468,8 @@ private fun AdminPublishDeckTab(appState: AppState, cloudState: CloudUiState, vm
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(value = tags, onValueChange = { tags = it }, label = { Text("Tags (comma-separated)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 Spacer(Modifier.height(8.dp))
+                AccessTierToggleRow(accessTier = accessTier, onSelect = { accessTier = it })
+                Spacer(Modifier.height(8.dp))
                 OutlinedTextField(
                     value = rawCards,
                     onValueChange = { rawCards = it },
@@ -447,8 +481,8 @@ private fun AdminPublishDeckTab(appState: AppState, cloudState: CloudUiState, vm
                 Button(
                     enabled = !cloudState.busy,
                     onClick = {
-                        vm.cloud.adminPublishOfficialDeck(title, description, level, semester, courseId, topic, tags, rawCards) {
-                            title = ""; description = ""; topic = ""; tags = ""; rawCards = ""
+                        vm.cloud.adminPublishOfficialDeck(title, description, level, semester, courseId, topic, tags, rawCards, accessTier) {
+                            title = ""; description = ""; topic = ""; tags = ""; rawCards = ""; accessTier = "free"
                         }
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = p.accentStrong, contentColor = Color.White),
@@ -516,3 +550,293 @@ private fun AdminCommunityQueueTab(cloudState: CloudUiState, vm: MainViewModel) 
         }
     }
 }
+
+@Composable
+private fun AdminDrugsTab(
+    cloudState: CloudUiState,
+    aiState: AiUiState,
+    vm: MainViewModel
+) {
+    val p = HubTheme.palette
+    var drugMode by remember { mutableStateOf("ai") } // "ai" | "manual"
+    var requestPrompt by remember { mutableStateOf("") }
+    var categoryId by remember { mutableStateOf("ALL") }
+    var count by remember { mutableStateOf(2) }
+    var aiBatchTier by remember { mutableStateOf("free") }
+    var deleteTarget by remember { mutableStateOf<DrugProfile?>(null) }
+
+    val draftState = aiState.drugDraftState
+    var selectedIds by remember(draftState) {
+        mutableStateOf(
+            if (draftState is AiTaskState.Success) draftState.data.map { it.id }.toSet() else emptySet()
+        )
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(top = 8.dp, bottom = 36.dp)
+    ) {
+        // AI Draft vs Manual Guided switcher
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                listOf("ai" to "Mumba AI Draft", "manual" to "Manual Guided").forEach { (m, lbl) ->
+                    val active = drugMode == m
+                    Surface(
+                        modifier = Modifier
+                            .weight(1f)
+                            .minimumInteractiveComponentSize()
+                            .clickable { drugMode = m }
+                            .testTag("admin_drug_mode_$m"),
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (active) p.accentStrong else p.card,
+                        border = BorderStroke(1.dp, if (active) p.accent else p.border)
+                    ) {
+                        Box(modifier = Modifier.padding(vertical = 10.dp), contentAlignment = Alignment.Center) {
+                            Text(lbl, color = if (active) Color.White else p.text, fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
+                        }
+                    }
+                }
+            }
+        }
+
+        if (drugMode == "manual") {
+            item {
+                AdminManualDrugForm(
+                    busy = cloudState.busy,
+                    onPublish = { profile, onDone ->
+                        vm.cloud.adminPublishOfficialDrugs(listOf(profile), onDone)
+                    }
+                )
+            }
+        } else {
+        item {
+            HubPanel(borderColor = p.accent.copy(alpha = 0.4f)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = p.accent, modifier = Modifier.size(20.dp))
+                    Text("Cloud Drug Library · Mumba AI", color = p.text, fontSize = 15.5.sp, fontWeight = FontWeight.Bold)
+                }
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "Type drug name(s), a drug class, disease, or body system. Mumba AI drafts full profiles in MEDHUB's exact format so you can review and publish live to all students without rebuilding the APK.",
+                    color = p.textMuted,
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp
+                )
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = requestPrompt,
+                    onValueChange = { requestPrompt = it },
+                    label = { Text("Drug(s), class, disease, or system") },
+                    placeholder = { Text("e.g., Heart failure drugs · Meropenem, Cefepime · Aminoglycosides") },
+                    minLines = 2,
+                    maxLines = 4,
+                    modifier = Modifier.fillMaxWidth().testTag("admin_drug_prompt_input")
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    HubDropdownField(
+                        label = "System / Category",
+                        selectedText = if (categoryId == "ALL") "Auto-detect"
+                        else DrugLibraryData.categories.find { it.id == categoryId }?.name ?: "Auto-detect",
+                        options = listOf("ALL" to "Auto-detect / General") + DrugLibraryData.categories.map { it.id to it.name },
+                        onSelect = { categoryId = it },
+                        modifier = Modifier.weight(1.3f)
+                    )
+                    HubDropdownField(
+                        label = "Count",
+                        selectedText = "$count drug(s)",
+                        options = listOf("1" to "1 drug", "2" to "2 drugs", "3" to "3 drugs", "5" to "5 drugs"),
+                        onSelect = { count = it.toIntOrNull() ?: 2 },
+                        modifier = Modifier.weight(0.8f)
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                AccessTierToggleRow(accessTier = aiBatchTier, onSelect = { aiBatchTier = it }, label = "Publish Tier for Drafted Drugs")
+                Spacer(Modifier.height(12.dp))
+                Button(
+                    enabled = draftState !is AiTaskState.Loading && !cloudState.busy,
+                    onClick = { vm.ai.generateDrugDrafts(requestPrompt, categoryId, count) },
+                    colors = ButtonDefaults.buttonColors(containerColor = p.accentStrong, contentColor = Color.White),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("admin_drug_draft_btn")
+                ) {
+                    if (draftState is AiTaskState.Loading) {
+                        CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Drafting with Mumba AI...")
+                    } else {
+                        Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Draft with Mumba AI", fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+
+        when (draftState) {
+            is AiTaskState.Error -> {
+                item {
+                    HubPanel(borderColor = p.rose.copy(alpha = 0.55f)) {
+                        Text(draftState.message, color = p.rose, fontSize = 12.5.sp)
+                    }
+                }
+            }
+            is AiTaskState.Success -> {
+                val drafts = draftState.data
+                item {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp),
+                        shape = RoundedCornerShape(10.dp),
+                        color = p.amber.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, p.amber.copy(alpha = 0.5f))
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Default.WarningAmber, contentDescription = null, tint = p.amber, modifier = Modifier.size(18.dp))
+                            Text(
+                                "Review carefully — AI draft, not clinically verified. Verify every MOA, adverse effect, contraindication, and interaction against official pharmacology references before publishing.",
+                                color = p.text,
+                                fontSize = 11.5.sp,
+                                lineHeight = 16.sp
+                            )
+                        }
+                    }
+                    SectionHead(title = "Drafted Profiles (${selectedIds.size}/${drafts.size} selected)") {
+                        TextButton(onClick = { vm.ai.clearDrugDraftState() }) {
+                            Text("Discard", color = p.rose, fontSize = 12.sp)
+                        }
+                    }
+                }
+                items(drafts, key = { it.id }) { drug ->
+                    val checked = drug.id in selectedIds
+                    HubPanel(
+                        borderColor = if (checked) p.accent.copy(alpha = 0.55f) else p.border,
+                        modifier = Modifier.clickable {
+                            selectedIds = if (checked) selectedIds - drug.id else selectedIds + drug.id
+                        }
+                    ) {
+                        Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Checkbox(
+                                checked = checked,
+                                onCheckedChange = { on ->
+                                    selectedIds = if (on) selectedIds + drug.id else selectedIds - drug.id
+                                }
+                            )
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text(drug.genericName, color = p.text, fontWeight = FontWeight.Bold, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                                    HubPill("${drug.mechanismSteps.size} steps", PillTone.TEAL)
+                                }
+                                Text(
+                                    "${drug.pharmacologicalClass}${if (drug.subclass.isNotBlank()) " · ${drug.subclass}" else ""}",
+                                    color = p.accent,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text("MOA: ${drug.mechanismOfAction}", color = p.text, fontSize = 12.sp, lineHeight = 16.sp)
+                                if (drug.pharmacodynamics.isNotBlank()) {
+                                    Text("PD: ${drug.pharmacodynamics}", color = p.textMuted, fontSize = 11.5.sp)
+                                }
+                                if (drug.pharmacokinetics.isNotBlank()) {
+                                    Text("PK: ${drug.pharmacokinetics}", color = p.textMuted, fontSize = 11.5.sp)
+                                }
+                                if (drug.educationalIndications.isNotBlank()) {
+                                    Text("Indications: ${drug.educationalIndications}", color = p.emerald, fontSize = 11.5.sp)
+                                }
+                                if (drug.adverseEffectConcepts.isNotBlank()) {
+                                    Text("ADRs: ${drug.adverseEffectConcepts}", color = p.rose, fontSize = 11.5.sp)
+                                }
+                                if (drug.contraindicationsPrecautions.isNotBlank()) {
+                                    Text("Contraindications: ${drug.contraindicationsPrecautions}", color = p.amber, fontSize = 11.5.sp)
+                                }
+                                if (drug.drugInteractionConcepts.isNotBlank()) {
+                                    Text("Interactions: ${drug.drugInteractionConcepts}", color = p.textMuted, fontSize = 11.5.sp)
+                                }
+                                if (drug.monitoringPrinciples.isNotBlank()) {
+                                    Text("Monitoring: ${drug.monitoringPrinciples}", color = p.textMuted, fontSize = 11.5.sp)
+                                }
+                            }
+                        }
+                    }
+                }
+                item {
+                    Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp)) {
+                        Button(
+                            enabled = selectedIds.isNotEmpty() && !cloudState.busy,
+                            onClick = {
+                                val chosen = drafts.filter { it.id in selectedIds }.map { it.copy(accessTier = aiBatchTier) }
+                                vm.cloud.adminPublishOfficialDrugs(chosen) {
+                                    vm.ai.clearDrugDraftState()
+                                    requestPrompt = ""
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = p.emerald, contentColor = Color(0xFF0B0B0F)),
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp).testTag("admin_drug_publish_btn")
+                        ) {
+                            Text(
+                                if (cloudState.busy) "Publishing..." else "Publish ${selectedIds.size} Selected to Cloud Drug Library",
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+            }
+            else -> Unit
+        }
+        } // end else (AI mode)
+
+        item {
+            SectionHead(title = "Published Cloud Drugs (${cloudState.officialDrugs.size})")
+        }
+        if (cloudState.officialDrugs.isEmpty()) {
+            item {
+                EmptyStateBox(
+                    title = "No cloud drugs published yet",
+                    message = "Built-in drugs stay available offline. Any drug you draft and publish here syncs live to every student's Drug Library and 3rd-year AI Clinical Case Generator."
+                )
+            }
+        } else {
+            items(cloudState.officialDrugs, key = { it.id }) { drug ->
+                HubPanel {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(drug.genericName, color = p.text, fontWeight = FontWeight.Bold, fontSize = 14.5.sp)
+                                HubPill("Cloud", PillTone.TEAL)
+                                if (drug.accessTier == "premium") HubPill("PRO", PillTone.AMBER)
+                            }
+                            Text(drug.pharmacologicalClass, color = p.accent, fontSize = 12.sp)
+                            Text(drug.mechanismOfAction, color = p.textMuted, fontSize = 11.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        }
+                        IconButton(onClick = { deleteTarget = drug }) {
+                            Icon(Icons.Default.Delete, contentDescription = "Delete cloud drug", tint = p.rose)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    val dt = deleteTarget
+    if (dt != null) {
+        AlertDialog(
+            onDismissRequest = { deleteTarget = null },
+            containerColor = p.bgElev,
+            title = { Text("Remove Cloud Drug?", color = p.text, fontWeight = FontWeight.Bold) },
+            text = { Text("Remove \"${dt.genericName}\" from the Cloud Drug Library? It will disappear from students' synced Drug Library list.", color = p.textMuted) },
+            dismissButton = { TextButton(onClick = { deleteTarget = null }) { Text("Cancel", color = p.textMuted) } },
+            confirmButton = {
+                Button(
+                    onClick = { vm.cloud.adminDeleteOfficialDrug(dt); deleteTarget = null },
+                    colors = ButtonDefaults.buttonColors(containerColor = p.rose, contentColor = Color.White)
+                ) { Text("Remove") }
+            }
+        )
+    }
+}
+

@@ -203,6 +203,8 @@ fun NotebookScreen(
 fun QBankScreen(
     appState: AppState,
     uiState: HubUiState,
+    cloudState: com.example.cloud.CloudUiState,
+    aiState: com.example.ai.AiUiState,
     vm: MainViewModel
 ) {
     val p = HubTheme.palette
@@ -223,12 +225,20 @@ fun QBankScreen(
     ) {
         item {
             SectionHead(title = "Question Bank") {
-                Button(
-                    onClick = { vm.setShowAddQBankDialog(true) },
-                    colors = ButtonDefaults.buttonColors(containerColor = p.accentStrong, contentColor = Color.White),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                    modifier = Modifier.testTag("qbank_add_btn")
-                ) { Text("+ Add MCQ", fontSize = 12.5.sp) }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedButton(
+                        onClick = { vm.setShowAiMcqModal(true) },
+                        border = BorderStroke(1.dp, p.accent),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                        modifier = Modifier.testTag("qbank_ai_btn")
+                    ) { Text("+ AI MCQs", color = p.accent, fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+                    Button(
+                        onClick = { vm.setShowAddQBankDialog(true) },
+                        colors = ButtonDefaults.buttonColors(containerColor = p.accentStrong, contentColor = Color.White),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                        modifier = Modifier.testTag("qbank_add_btn")
+                    ) { Text("+ Add MCQ", fontSize = 12.sp) }
+                }
             }
             Row(
                 modifier = Modifier
@@ -281,8 +291,10 @@ fun QBankScreen(
                     } else {
                         "Build your own exam-ready MCQs with explanations. Answers automatically feed into Performance tracking."
                     },
-                    actionLabel = "+ Add First MCQ",
-                    onAction = { vm.setShowAddQBankDialog(true) }
+                    actionLabel = "+ AI MCQs from Notes",
+                    onAction = { vm.setShowAiMcqModal(true) },
+                    secondaryLabel = "+ Add Manual",
+                    onSecondary = { vm.setShowAddQBankDialog(true) }
                 )
             }
         } else {
@@ -446,6 +458,16 @@ fun QBankScreen(
                     colors = ButtonDefaults.buttonColors(containerColor = p.accentStrong, contentColor = Color.White)
                 ) { Text("Save MCQ") }
             }
+        )
+    }
+
+    if (uiState.showAiMcqModal) {
+        AiMcqGeneratorDialog(
+            appState = appState,
+            cloudState = cloudState,
+            aiState = aiState,
+            vm = vm,
+            onDismiss = { vm.setShowAiMcqModal(false) }
         )
     }
 }

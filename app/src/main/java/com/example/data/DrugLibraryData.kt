@@ -57,7 +57,8 @@ data class DrugProfile(
     val pharmacologicalComparisons: String = "",
     val reviewStatus: String = "Educational summary — awaiting clinical faculty review",
     val lastReviewDate: String = "Not clinically reviewed",
-    val jurisdictionNote: String = "General established pharmacology (not jurisdiction-specific dosing)"
+    val jurisdictionNote: String = "General established pharmacology (not jurisdiction-specific dosing)",
+    val accessTier: String = "free"
 )
 
 data class PharmPrinciple(
@@ -802,6 +803,16 @@ object DrugLibraryData {
             DrugLibraryExpandedC.drugs
         ).distinctBy { it.id }
 
+    @Volatile
+    private var cloudDrugs: List<DrugProfile> = emptyList()
+
+    fun setCloudDrugs(list: List<DrugProfile>) {
+        cloudDrugs = list
+    }
+
+    val allDrugs: List<DrugProfile>
+        get() = (drugs + cloudDrugs).distinctBy { it.id }
+
     val principles: List<PharmPrinciple> = listOf(
         PharmPrinciple("pharmacokinetics", "Pharmacokinetics (PK)", "What the body does to the drug — ADME.", "Covers the time course of drug concentration in plasma and tissues through absorption, distribution, metabolism, and excretion.", listOf("Determines onset, peak, and duration", "Includes F, Vd, CL, and t1/2")),
         PharmPrinciple("pharmacodynamics", "Pharmacodynamics (PD)", "What the drug does to the body.", "Describes biochemical and physiological effects, receptor interactions, signalling cascades, and concentration-effect relationships.", listOf("Connects molecular target to clinical effect", "Explains both therapeutic & adverse actions")),
@@ -914,7 +925,7 @@ object DrugLibraryData {
         "AMR", "Metformin", "Warfarin", "Pharmacogenetics"
     )
 
-    fun drugById(id: String): DrugProfile? = drugs.find { it.id == id }
+    fun drugById(id: String): DrugProfile? = allDrugs.find { it.id == id }
     fun diseaseById(id: String): DiseaseTopic? = diseaseTopics.find { it.id == id }
     fun principleById(id: String): PharmPrinciple? = principles.find { it.id == id }
     fun guidelineById(id: String): GuidelineRef? = guidelines.find { it.id == id }
@@ -992,8 +1003,8 @@ object DrugLibraryData {
             }
         }
 
-        // Drugs
-        for (dr in drugs) {
+        // Drugs (built-in + Admin-published cloud drugs)
+        for (dr in allDrugs) {
             val matchesCat = categoryFilter == "ALL" || dr.relatedDiseaseIds.any { diseaseById(it)?.categoryId == categoryFilter }
             val matchesClass = classFilter == "ALL" ||
                 dr.pharmacologicalClass.contains(classFilter, ignoreCase = true) ||

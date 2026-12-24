@@ -94,7 +94,7 @@ fun HubDrawerContent(
                     DrawerRow(Icons.Default.School, "My Courses", shortLabelForLevel(appState.selectedAcademicLevel.ifBlank { LEVEL_YEAR_3 }), hasArrow = true) {
                         vm.pushDrawer(DrawerPage.COURSES)
                     }
-                    DrawerRow(Icons.Default.Medication, "Drug Library", "Diseases, profiles & principles", badge = "${DrugLibraryData.drugs.size}", active = uiState.route == AppRoute.DRUGS) {
+                    DrawerRow(Icons.Default.Medication, "Drug Library", "Diseases, profiles & principles", badge = "${DrugLibraryData.allDrugs.size}", active = uiState.route == AppRoute.DRUGS) {
                         vm.navigate(AppRoute.DRUGS, drugTab = "search"); onCloseDrawer()
                     }
                     DrawerRow(Icons.Default.HealthAndSafety, "Health Education", "AMR, respiratory, vectors & WASH", badge = "${HealthEducationData.topics.size}", active = uiState.route == AppRoute.HEALTH_ED) {
@@ -116,6 +116,12 @@ fun HubDrawerContent(
                     DrawerRow(Icons.Default.MedicalServices, "Clinical Case Library", "Interactive 8-step cases", badge = "${appState.cases.size}", active = uiState.route == AppRoute.CASES) {
                         vm.navigate(AppRoute.CASES, clearActiveCase = true); onCloseDrawer()
                     }
+                    DrawerRow(Icons.Default.AutoAwesome, "Mumba AI", "Q&A, mnemonics & quiz coach", badge = "AI", active = uiState.route == AppRoute.AI_TUTOR) {
+                        vm.navigate(AppRoute.AI_TUTOR); onCloseDrawer()
+                    }
+                    DrawerRow(Icons.Default.School, "Exam Prep Mode", "OSCE/Viva & Written SAQ (All courses)", badge = "NEW", active = uiState.route == AppRoute.EXAM_PREP) {
+                        vm.navigate(AppRoute.EXAM_PREP); onCloseDrawer()
+                    }
                     DrawerRow(Icons.Default.MenuBook, "Medical Dictionary", "Terms, roots & drug links", badge = "${appState.dictionary.size}", active = uiState.route == AppRoute.DICTIONARY) {
                         vm.navigate(AppRoute.DICTIONARY); onCloseDrawer()
                     }
@@ -126,6 +132,9 @@ fun HubDrawerContent(
                         vm.navigate(AppRoute.ACHIEVEMENTS); onCloseDrawer()
                     }
                     DrawerSectionLabel("Planning & Tools")
+                    DrawerRow(Icons.Default.WorkspacePremium, "MEDHUB Pro & Access", "Daily AI credits, code & devices", badge = vm.cloud.statusBadgeLabel().take(8), active = uiState.route == AppRoute.PRO_ACCESS) {
+                        vm.navigate(AppRoute.PRO_ACCESS); onCloseDrawer()
+                    }
                     DrawerRow(Icons.Default.CalendarMonth, "2027 Schedule", "Calendar, class & study blocks", active = uiState.route == AppRoute.CALENDAR) {
                         vm.navigate(AppRoute.CALENDAR, calTab = "events"); onCloseDrawer()
                     }
@@ -137,11 +146,13 @@ fun HubDrawerContent(
                     }
                     if (cloudState.user?.adminAccess == true) {
                         DrawerSectionLabel("Administration")
+                        val adminPending = cloudState.adminCommunityQueue.count { it.status == "pending" } +
+                            cloudState.adminAccessRequests.count { it.status == "pending" }
                         DrawerRow(
                             Icons.Default.AdminPanelSettings,
                             "Admin Upload Centre",
-                            "Official files, decks & moderation",
-                            badge = cloudState.adminCommunityQueue.count { it.status == "pending" }.takeIf { it > 0 }?.toString(),
+                            "Resources, drugs, cases & plans",
+                            badge = adminPending.takeIf { it > 0 }?.toString(),
                             active = uiState.route == AppRoute.ADMIN_UPLOAD
                         ) {
                             vm.navigate(AppRoute.ADMIN_UPLOAD); onCloseDrawer()
@@ -231,6 +242,7 @@ fun HubDrawerContent(
                     else -> {
                         item {
                             DrawerRow(Icons.Default.Style, "Review Due", null, badge = "${vm.dueCards().size}") { vm.navigate(AppRoute.CARDS, cardsTab = "review"); onCloseDrawer() }
+                            DrawerRow(Icons.Default.AutoAwesome, "Mumba AI Flashcards", "From topics or notes", badge = "AI") { vm.navigate(AppRoute.CARDS, cardsTab = "ai"); onCloseDrawer() }
                             DrawerRow(Icons.Default.AddCircle, "Create Basic Card", null) { vm.navigate(AppRoute.CARDS, cardsTab = "create"); onCloseDrawer() }
                             DrawerRow(Icons.Default.Image, "Image Occlusion", null) { vm.navigate(AppRoute.CARDS, cardsTab = "occlusion"); onCloseDrawer() }
                             DrawerRow(Icons.Default.UploadFile, "Anki Bulk Import", null) { vm.navigate(AppRoute.CARDS, cardsTab = "import"); onCloseDrawer() }

@@ -59,6 +59,7 @@ class MainActivity : ComponentActivity() {
             val appState by viewModel.appState.collectAsStateWithLifecycle()
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
             val cloudState by viewModel.cloudState.collectAsStateWithLifecycle()
+            val aiState by viewModel.aiState.collectAsStateWithLifecycle()
             val isDark = appState.theme == "dark"
             var showSplash by remember { mutableStateOf(true) }
 
@@ -103,6 +104,7 @@ class MainActivity : ComponentActivity() {
                                 appState = appState,
                                 uiState = uiState,
                                 cloudState = cloudState,
+                                aiState = aiState,
                                 vm = viewModel
                             )
                         }
@@ -157,6 +159,7 @@ private fun MumbaMedHubApp(
     appState: com.example.data.AppState,
     uiState: com.example.ui.HubUiState,
     cloudState: com.example.cloud.CloudUiState,
+    aiState: com.example.ai.AiUiState,
     vm: MainViewModel
 ) {
     val p = HubTheme.palette
@@ -257,11 +260,11 @@ private fun MumbaMedHubApp(
         )
         AppRoute.CARDS -> Quad(
             "Flashcards", "${vm.dueCards().size} due · ${appState.cards.size} total",
-            listOf("review" to "Review", "create" to "Basic", "occlusion" to "Occlusion", "import" to "Import", "decks" to "Decks"),
+            listOf("review" to "Review", "ai" to "AI Gen", "create" to "Basic", "occlusion" to "Occlusion", "import" to "Import", "decks" to "Decks"),
             uiState.cardsTab
         )
         AppRoute.DRUGS -> Quad(
-            "Drug Library", "${com.example.data.DrugLibraryData.drugs.size} drugs · ${com.example.data.DrugLibraryData.diseaseTopics.size} disease topics",
+            "Drug Library", "${com.example.data.DrugLibraryData.allDrugs.size} drugs · ${com.example.data.DrugLibraryData.diseaseTopics.size} disease topics",
             if (drugDetailOpen) emptyList() else listOf("search" to "Search", "diseases" to "Diseases", "principles" to "Principles", "guidelines" to "Guidelines", "saved" to "Saved"),
             uiState.drugTab
         )
@@ -290,6 +293,18 @@ private fun MumbaMedHubApp(
         )
         AppRoute.ADMIN_UPLOAD -> Quad(
             "Admin Upload Centre", "Official resources, decks & moderation",
+            emptyList(), ""
+        )
+        AppRoute.AI_TUTOR -> Quad(
+            "Mumba AI", "Medical study coach · Study aid only",
+            emptyList(), ""
+        )
+        AppRoute.PRO_ACCESS -> Quad(
+            "MEDHUB Pro", "Plans, daily AI credits & devices",
+            emptyList(), ""
+        )
+        AppRoute.EXAM_PREP -> Quad(
+            "Exam Prep Mode", "All courses · OSCE/Viva & Written SAQ",
             emptyList(), ""
         )
     }
@@ -418,6 +433,8 @@ private fun MumbaMedHubApp(
                         AppRoute.CARDS -> FlashcardsScreen(
                             appState = appState,
                             uiState = uiState,
+                            cloudState = cloudState,
+                            aiState = aiState,
                             vm = vm,
                             onPickOcclusionImage = {
                                 occlusionImgPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
@@ -435,7 +452,7 @@ private fun MumbaMedHubApp(
                         AppRoute.DRUGS -> DrugLibraryScreen(appState, uiState, vm)
                         AppRoute.HEALTH_ED -> HealthEducationScreen(appState, uiState, vm)
                         AppRoute.NOTES -> NotebookScreen(appState, uiState, vm)
-                        AppRoute.QBANK -> QBankScreen(appState, uiState, vm)
+                        AppRoute.QBANK -> QBankScreen(appState, uiState, cloudState, aiState, vm)
                         AppRoute.VIEWER -> {
                             val viewerFile = appState.files.find { it.id == uiState.viewerFileId }
                             if (viewerFile != null) {
@@ -447,9 +464,9 @@ private fun MumbaMedHubApp(
                         AppRoute.CALENDAR -> CalendarScreen(appState, uiState, vm)
                         AppRoute.CALC -> CaCalcScreen(appState, uiState, vm, showPicker = true)
                         AppRoute.ACHIEVEMENTS -> AchievementsScreen(appState, uiState, vm)
-                        AppRoute.DICTIONARY -> DictionaryScreen(appState, uiState, vm)
+                        AppRoute.DICTIONARY -> DictionaryScreen(appState, uiState, cloudState, aiState, vm)
                         AppRoute.PERFORMANCE -> PerformanceScreen(appState, vm)
-                        AppRoute.CASES -> ClinicalCasesScreen(appState, uiState, vm)
+                        AppRoute.CASES -> ClinicalCasesScreen(appState, uiState, cloudState, aiState, vm)
                         AppRoute.SETTINGS -> SettingsScreen(
                             appState = appState,
                             uiState = uiState,
@@ -457,7 +474,10 @@ private fun MumbaMedHubApp(
                             onExportBackup = { backupExportPicker.launch("medhub_backup.json") },
                             onImportBackup = { backupImportPicker.launch(arrayOf("application/json", "*/*")) }
                         )
-                        AppRoute.ADMIN_UPLOAD -> AdminUploadScreen(appState, uiState, cloudState, vm)
+                        AppRoute.ADMIN_UPLOAD -> AdminUploadScreen(appState, uiState, cloudState, aiState, vm)
+                        AppRoute.AI_TUTOR -> AiTutorScreen(appState, cloudState, aiState, vm)
+                        AppRoute.PRO_ACCESS -> ProAccessScreen(appState, cloudState, vm)
+                        AppRoute.EXAM_PREP -> ExamPrepScreen(appState, cloudState, aiState, vm)
                     }
                 }
             }
